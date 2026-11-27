@@ -18,6 +18,8 @@ func main() {
 	mux.Handle("POST /api/contracts", withUser(http.HandlerFunc(handleCreateContract)))
 	mux.Handle("GET /api/contracts/{id}", withUser(http.HandlerFunc(handleGetContract)))
 	mux.Handle("POST /api/contracts/{id}/checkin", withUser(http.HandlerFunc(handleCheckin)))
+	mux.Handle("POST /api/contracts/{id}/settlement", withUser(http.HandlerFunc(handleSettlement)))
+	mux.Handle("GET /api/contracts/{id}/settlement", withUser(http.HandlerFunc(handleGetSettlement)))
 
 	addr := ":" + envOr("PORT", "8080")
 	log.Printf("服务启动: http://localhost%s", addr)

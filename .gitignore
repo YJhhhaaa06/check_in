@@ -24,3 +24,7 @@ Thumbs.db
 # 运行日志
 *.log
 *.err
+
+# 真实账单等本地数据，绝不入库
+/temp/
+/temp
