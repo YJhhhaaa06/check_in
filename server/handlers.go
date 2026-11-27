@@ -1,0 +1,344 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// ---------- 通用 ----------
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func todayDate() time.Time {
+	now := time.Now()
+	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+}
+
+// ---------- 身份 ----------
+
+type ctxKey struct{}
+
+var userKey ctxKey
+
+func withUser(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, err := ensureUser(w, r)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "身份初始化失败")
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey, id)))
+	})
+}
+
+func currentUser(r *http.Request) int64 {
+	return r.Context().Value(userKey).(int64)
+}
+
+func ensureUser(w http.ResponseWriter, r *http.Request) (int64, error) {
+	if c, err := r.Cookie("ck_uid"); err == nil && c.Value != "" {
+		var id int64
+		err := db.QueryRow("SELECT id FROM users WHERE owner_key = ?", c.Value).Scan(&id)
+		if err == nil {
+			return id, nil
+		}
+		if err != sql.ErrNoRows {
+			return 0, err
+		}
+	}
+
+	key := newUUID()
+	res, err := db.Exec("INSERT INTO users (owner_key) VALUES (?)", key)
+	if err != nil {
+		return 0, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+
+	http.SetCookie(w, &http.Cookie{
+		Name:     "ck_uid",
+		Value:    key,
+		Path:     "/",
+		HttpOnly: true,
+		MaxAge:   3600 * 24 * 365,
+		SameSite: http.SameSiteLaxMode,
+	})
+	return id, nil
+}
+
+func newUUID() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+// ---------- 合约视图 ----------
+
+type contractRow struct {
+	ID            int64   `json:"id"`
+	Title         string  `json:"title"`
+	MonthlyBudget float64 `json:"monthlyBudget"`
+	PeriodDays    int     `json:"periodDays"`
+	StartDate     string  `json:"startDate"`
+	InitialQuota  float64 `json:"initialQuota"`
+	DailyUnlock   float64 `json:"dailyUnlock"`
+	Status        string  `json:"status"`
+}
+
+type dayCell struct {
+	Date     string `json:"date"`
+	Checked  bool   `json:"checked"`
+	Missed   bool   `json:"missed"`
+	IsToday  bool   `json:"isToday"`
+	IsFuture bool   `json:"isFuture"`
+}
+
+type contractView struct {
+	contractRow
+	CheckinDays int       `json:"checkinDays"`
+	Elapsed     int       `json:"elapsed"`
+	Unlocked    float64   `json:"unlocked"`
+	Cap         float64   `json:"cap"`
+	Lost        float64   `json:"lost"`
+	Calendar    []dayCell `json:"calendar"`
+}
+
+func loadContractView(userID, contractID int64) (*contractView, error) {
+	var c contractRow
+	var start time.Time
+	err := db.QueryRow(
+		`SELECT id, title, monthly_budget, period_days, start_date, initial_quota, daily_unlock, status
+		   FROM contracts WHERE id = ? AND user_id = ?`, contractID, userID,
+	).Scan(&c.ID, &c.Title, &c.MonthlyBudget, &c.PeriodDays, &start,
+		&c.InitialQuota, &c.DailyUnlock, &c.Status)
+	if err != nil {
+		return nil, err
+	}
+	c.StartDate = start.Format("2006-01-02")
+
+	checked := map[string]bool{}
+	rows, err := db.Query("SELECT checkin_date FROM checkins WHERE contract_id = ?", contractID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d time.Time
+		if err := rows.Scan(&d); err != nil {
+			return nil, err
+		}
+		checked[d.Format("2006-01-02")] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	q := newQuota(c.MonthlyBudget, c.PeriodDays)
+	today := todayDate()
+
+	cal := make([]dayCell, 0, c.PeriodDays)
+	checkinDays, elapsed, missed := 0, 0, 0
+	for i := 0; i < c.PeriodDays; i++ {
+		d := start.AddDate(0, 0, i)
+		ds := d.Format("2006-01-02")
+		ok := checked[ds]
+		future := d.After(today)
+		isToday := d.Equal(today)
+
+		cal = append(cal, dayCell{
+			Date:     ds,
+			Checked:  ok,
+			Missed:   !ok && !future && !isToday,
+			IsToday:  isToday,
+			IsFuture: future,
+		})
+		if ok {
+			checkinDays++
+		}
+		if !future {
+			elapsed++
+		}
+		if !ok && !future && !isToday {
+			missed++
+		}
+	}
+
+	return &contractView{
+		contractRow: c,
+		CheckinDays: checkinDays,
+		Elapsed:     elapsed,
+		Unlocked:    q.Unlocked(checkinDays),
+		Cap:         c.MonthlyBudget,
+		Lost:        q.Lost(missed),
+		Calendar:    cal,
+	}, nil
+}
+
+// ---------- 合约接口 ----------
+
+func handleCreateContract(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Title         string  `json:"title"`
+		MonthlyBudget float64 `json:"monthlyBudget"`
+		PeriodDays    int     `json:"periodDays"`
+		StartDate     string  `json:"startDate"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式错误")
+		return
+	}
+
+	req.Title = strings.TrimSpace(req.Title)
+	if req.Title == "" || len([]rune(req.Title)) > 128 {
+		writeError(w, http.StatusBadRequest, "目标名不能为空，且不超过 128 字")
+		return
+	}
+	if req.MonthlyBudget <= 0 {
+		writeError(w, http.StatusBadRequest, "月度预算必须大于 0")
+		return
+	}
+	if req.PeriodDays < 1 || req.PeriodDays > 366 {
+		writeError(w, http.StatusBadRequest, "周期天数需在 1–366 之间")
+		return
+	}
+	start, err := time.ParseInLocation("2006-01-02", req.StartDate, time.Local)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "起始日期格式应为 YYYY-MM-DD")
+		return
+	}
+
+	q := newQuota(req.MonthlyBudget, req.PeriodDays)
+	res, err := db.Exec(
+		`INSERT INTO contracts (user_id, title, monthly_budget, period_days, start_date, initial_quota, daily_unlock)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		currentUser(r), req.Title, req.MonthlyBudget, req.PeriodDays,
+		start.Format("2006-01-02"), q.Initial, q.Daily,
+	)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "创建合约失败")
+		return
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "创建合约失败")
+		return
+	}
+
+	view, err := loadContractView(currentUser(r), id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取合约失败")
+		return
+	}
+	writeJSON(w, http.StatusCreated, view)
+}
+
+func handleListContracts(w http.ResponseWriter, r *http.Request) {
+	rows, err := db.Query("SELECT id FROM contracts WHERE user_id = ? ORDER BY id DESC", currentUser(r))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取合约失败")
+		return
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			writeError(w, http.StatusInternalServerError, "读取合约失败")
+			return
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+
+	views := make([]*contractView, 0, len(ids))
+	for _, id := range ids {
+		v, err := loadContractView(currentUser(r), id)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "读取合约失败")
+			return
+		}
+		views = append(views, v)
+	}
+	writeJSON(w, http.StatusOK, views)
+}
+
+func handleGetContract(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "合约 ID 无效")
+		return
+	}
+	v, err := loadContractView(currentUser(r), id)
+	if err == sql.ErrNoRows {
+		writeError(w, http.StatusNotFound, "合约不存在")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取合约失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+// handleCheckin 只接受「今天」，这是「不能补卡」的落地点。
+func handleCheckin(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "合约 ID 无效")
+		return
+	}
+
+	var start time.Time
+	var days int
+	err = db.QueryRow(
+		"SELECT start_date, period_days FROM contracts WHERE id = ? AND user_id = ?",
+		id, currentUser(r),
+	).Scan(&start, &days)
+	if err == sql.ErrNoRows {
+		writeError(w, http.StatusNotFound, "合约不存在")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取合约失败")
+		return
+	}
+
+	today := todayDate()
+	end := start.AddDate(0, 0, days-1)
+	if today.Before(start) || today.After(end) {
+		writeError(w, http.StatusBadRequest, "今天不在合约周期内，无法打卡")
+		return
+	}
+
+	if _, err = db.Exec(
+		"INSERT INTO checkins (contract_id, checkin_date) VALUES (?, ?)",
+		id, today.Format("2006-01-02"),
+	); err != nil {
+		if strings.Contains(err.Error(), "Duplicate entry") {
+			writeError(w, http.StatusConflict, "今天已经打过卡了")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "打卡失败")
+		return
+	}
+
+	view, err := loadContractView(currentUser(r), id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取合约失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, view)
+}
