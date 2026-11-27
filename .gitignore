@@ -1,0 +1,22 @@
+# Go
+/server/bin/
+/server/*.exe
+/server/*.log
+/server/*.err
+
+# Node
+/web/node_modules/
+/web/dist/
+
+# 环境与密钥
+.env
+.env.local
+*.local
+
+# 编辑器
+.vscode/
+.idea/
+
+# 系统
+.DS_Store
+Thumbs.db
