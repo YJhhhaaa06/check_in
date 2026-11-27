@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { api, type DayCell, type SharedView } from '../api'
+import { yuan } from '../lib/money'
 
 const props = defineProps<{ token: string }>()
 
@@ -70,7 +71,7 @@ function cellClass(d: DayCell) {
           </p>
 
           <p v-if="failed && data.over > 0" class="mt-3 text-sm text-zinc-500">
-            超出可花额度 <span class="font-medium text-red-600">¥{{ data.over }}</span>
+            超出可花额度 <span class="font-medium text-red-600">¥{{ yuan(data.over) }}</span>
           </p>
 
           <p class="mt-3 text-sm leading-relaxed text-zinc-500">

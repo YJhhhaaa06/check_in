@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { api, type Contract, type DayCell, type SettlementResult } from '../api'
+import { yuan } from '../lib/money'
 import SettlementPanel from './SettlementPanel.vue'
 
 const props = defineProps<{ contract: Contract }>()
@@ -82,9 +83,9 @@ async function checkin() {
       <p class="text-sm text-zinc-500">{{ contract.title }}</p>
       <div class="mt-2 flex items-baseline gap-2">
         <span class="text-5xl font-semibold tracking-tight tabular-nums">
-          ¥{{ contract.unlocked }}
+          ¥{{ yuan(contract.unlocked) }}
         </span>
-        <span class="text-sm text-zinc-400">/ ¥{{ contract.cap }}</span>
+        <span class="text-sm text-zinc-400">/ ¥{{ yuan(contract.cap) }}</span>
       </div>
       <div class="mt-4 h-2 w-full overflow-hidden rounded-full bg-zinc-200">
         <div
@@ -101,7 +102,7 @@ async function checkin() {
       </div>
       <div class="rounded-xl bg-white px-3 py-3 text-center">
         <div class="text-xl font-semibold tabular-nums text-red-500">
-          {{ contract.lost }}
+          {{ yuan(contract.lost) }}
         </div>
         <div class="mt-1 text-xs text-zinc-500">断签损失</div>
       </div>
@@ -122,7 +123,7 @@ async function checkin() {
         submitting
           ? '打卡中…'
           : canCheckin
-            ? `打卡，解锁 ¥${contract.dailyUnlock}`
+            ? `打卡，解锁 ¥${yuan(contract.dailyUnlock)}`
             : contract.status !== 'active'
               ? '合约已结算'
               : todayCell && todayCell.checked
@@ -149,7 +150,7 @@ async function checkin() {
         </div>
       </div>
       <p class="mt-3 text-xs leading-relaxed text-zinc-400">
-        空格是被浪费掉的日子。每空一天，你少解锁 ¥{{ contract.dailyUnlock }}。
+        空格是被浪费掉的日子。每空一天，你少解锁 ¥{{ yuan(contract.dailyUnlock) }}。
       </p>
     </div>
 

@@ -1,3 +1,5 @@
+-- 金额字段单位统一为「分」，整数存储。
+
 -- 用户
 CREATE TABLE IF NOT EXISTS users (
   id         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -13,11 +15,11 @@ CREATE TABLE IF NOT EXISTS contracts (
   id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   user_id        BIGINT UNSIGNED NOT NULL,
   title          VARCHAR(128)    NOT NULL COMMENT '目标名，如「戒外卖」',
-  monthly_budget DECIMAL(10,2)   NOT NULL COMMENT '月度预算 B',
+  monthly_budget BIGINT          NOT NULL COMMENT '月度预算 B，单位分',
   period_days    INT             NOT NULL COMMENT '周期天数 N',
   start_date     DATE            NOT NULL COMMENT '周期起始日',
-  initial_quota  DECIMAL(10,2)   NOT NULL COMMENT '初始额度 I，预支自 B',
-  daily_unlock   DECIMAL(10,2)   NOT NULL COMMENT '每日解锁 U',
+  initial_quota  BIGINT          NOT NULL COMMENT '初始额度 I，单位分，预支自 B',
+  daily_unlock   BIGINT          NOT NULL COMMENT '每日解锁 U，单位分',
   status         VARCHAR(16)     NOT NULL DEFAULT 'active' COMMENT 'active/settled/abandoned',
   created_at     DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
@@ -38,9 +40,9 @@ CREATE TABLE IF NOT EXISTS checkins (
 CREATE TABLE IF NOT EXISTS settlements (
   id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   contract_id     BIGINT UNSIGNED NOT NULL,
-  total_spent     DECIMAL(10,2)   NOT NULL COMMENT '账单实际支出',
-  unlocked_quota  DECIMAL(10,2)   NOT NULL COMMENT '已解锁额度',
-  completion_rate DECIMAL(5,2)    NOT NULL COMMENT '完成率百分比',
+  total_spent     BIGINT          NOT NULL COMMENT '账单实际支出，单位分',
+  unlocked_quota  BIGINT          NOT NULL COMMENT '已解锁额度，单位分',
+  completion_rate INT             NOT NULL COMMENT '完成率百分比，0-100',
   verdict         VARCHAR(24)     NOT NULL COMMENT 'pass/overspend/low_completion/both',
   created_at      DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),

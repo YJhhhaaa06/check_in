@@ -5,10 +5,10 @@ import {
   aggregateDaily,
   guessCategory,
   parseBill,
-  round2,
   type BillSummary,
   type ClassifiedTxn,
 } from '../lib/bill'
+import { yuan } from '../lib/money'
 
 const props = defineProps<{ contract: Contract }>()
 const emit = defineEmits<{ close: []; settled: [SettlementResult] }>()
@@ -41,12 +41,10 @@ const visibleRows = computed(() =>
 )
 
 const countedTotal = computed(() =>
-  round2(
-    rows.value
-      .filter((r) => r.direction === '支出' && !r.excluded)
-      .filter((r) => r.date >= periodStart.value && r.date <= periodEnd.value)
-      .reduce((s, r) => s + r.amount, 0),
-  ),
+  rows.value
+    .filter((r) => r.direction === '支出' && !r.excluded)
+    .filter((r) => r.date >= periodStart.value && r.date <= periodEnd.value)
+    .reduce((s, r) => s + r.amount, 0),
 )
 
 function toggle(r: ClassifiedTxn) {
@@ -103,9 +101,9 @@ const card = computed(() => {
     `目标：${props.contract.title}`,
     `周期：${periodStart.value} 至 ${periodEnd.value}`,
     `完成打卡 ${r.checkinDays}/${r.elapsed} 天（${r.completionRate}%）`,
-    `可花额度 ¥${r.unlocked}，实际支出 ¥${r.totalSpent}`,
+    `可花额度 ¥${yuan(r.unlocked)}，实际支出 ¥${yuan(r.totalSpent)}`,
   ]
-  if (r.over > 0) lines.push(`超支 ¥${r.over}`)
+  if (r.over > 0) lines.push(`超支 ¥${yuan(r.over)}`)
   lines.push('按约定，请你喝杯奶茶。')
   return lines.join('\n')
 })
@@ -152,11 +150,11 @@ async function copyCard() {
       <div class="rounded-2xl bg-white p-5">
         <div class="flex items-baseline justify-between">
           <span class="text-sm text-zinc-500">账单总支出</span>
-          <span class="text-sm text-zinc-400">¥{{ summary?.expense }}</span>
+          <span class="text-sm text-zinc-400">¥{{ yuan(summary?.expense ?? 0) }}</span>
         </div>
         <div class="mt-3 flex items-baseline justify-between">
           <span class="text-sm text-zinc-700">计入对账</span>
-          <span class="text-2xl font-semibold tabular-nums">¥{{ countedTotal }}</span>
+          <span class="text-2xl font-semibold tabular-nums">¥{{ yuan(countedTotal) }}</span>
         </div>
         <p class="mt-3 text-xs leading-relaxed text-zinc-400">
           只统计 {{ periodStart }} 至 {{ periodEnd }} 之间的支出。明细不会离开你的浏览器，只有每日总额会上传。
@@ -194,7 +192,7 @@ async function copyCard() {
                 {{ r.date }} · {{ CATEGORY_LABEL[r.category] }}
               </span>
             </span>
-            <span class="text-sm tabular-nums text-zinc-500">¥{{ r.amount }}</span>
+            <span class="text-sm tabular-nums text-zinc-500">¥{{ yuan(r.amount) }}</span>
           </li>
         </ul>
 
@@ -210,7 +208,7 @@ async function copyCard() {
             :class="r.excluded ? 'bg-zinc-100 text-zinc-400 line-through' : 'bg-white text-zinc-600'"
           >
             <span class="min-w-0 flex-1 truncate">{{ r.date }} · {{ r.product || r.counterparty }}</span>
-            <span class="tabular-nums">¥{{ r.amount }}</span>
+            <span class="tabular-nums">¥{{ yuan(r.amount) }}</span>
           </li>
         </ul>
       </div>
@@ -238,11 +236,11 @@ async function copyCard() {
         </p>
         <p class="mt-3 text-sm leading-relaxed text-zinc-500">
           <template v-if="result.over > 0">
-            你花了 ¥{{ result.totalSpent }}，但只挣到 ¥{{ result.unlocked }} 的许可，
-            多花了 <span class="font-medium text-red-600">¥{{ result.over }}</span>。
+            你花了 ¥{{ yuan(result.totalSpent) }}，但只挣到 ¥{{ yuan(result.unlocked) }} 的许可，
+            多花了 <span class="font-medium text-red-600">¥{{ yuan(result.over) }}</span>。
           </template>
           <template v-else>
-            你花了 ¥{{ result.totalSpent }}，额度是 ¥{{ result.unlocked }}，没有超支。
+            你花了 ¥{{ yuan(result.totalSpent) }}，额度是 ¥{{ yuan(result.unlocked) }}，没有超支。
           </template>
         </p>
         <p class="mt-2 text-sm leading-relaxed text-zinc-500">

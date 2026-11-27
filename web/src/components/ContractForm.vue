@@ -1,22 +1,32 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { api, type Contract } from '../api'
+import { yuan } from '../lib/money'
 
 const emit = defineEmits<{ created: [Contract] }>()
+
+// 不能用 toISOString：那是 UTC，北京时间凌晨会变成前一天
+function todayLocal(): string {
+  const d = new Date()
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
 
 const title = ref('')
 const budget = ref<number | string>(3000)
 const days = ref<number | string>(30)
-const startDate = ref(new Date().toISOString().slice(0, 10))
+const startDate = ref(todayLocal())
 const error = ref('')
 const submitting = ref(false)
 
+// 与后端 newQuota 保持同一套整数运算，避免预览和实际值对不上
 const preview = computed(() => {
   const b = Number(budget.value)
-  const n = Number(days.value)
+  const n = Math.round(Number(days.value))
   if (!b || !n || b <= 0 || n <= 0) return null
-  const initial = Math.round((b / n) * 7 * 100) / 100
-  const daily = Math.round(((b - initial) / n) * 100) / 100
+  const cents = Math.round(b * 100)
+  const initial = Math.floor(cents / n) * 7
+  const daily = Math.floor((cents - initial + Math.floor(n / 2)) / n)
   return { initial, daily }
 })
 
@@ -27,8 +37,8 @@ async function submit() {
   try {
     const c = await api.createContract({
       title: title.value.trim(),
-      monthlyBudget: Number(budget.value),
-      periodDays: Number(days.value),
+      monthlyBudget: Math.round(Number(budget.value) * 100),
+      periodDays: Math.round(Number(days.value)),
       startDate: startDate.value,
     })
     emit('created', c)
@@ -88,11 +98,11 @@ async function submit() {
     <div v-if="preview" class="rounded-xl bg-zinc-100 px-4 py-3 text-sm text-zinc-600">
       <div class="flex items-center justify-between">
         <span>开局可用</span>
-        <span class="font-medium text-zinc-900">¥{{ preview.initial }}</span>
+        <span class="font-medium text-zinc-900">¥{{ yuan(preview.initial) }}</span>
       </div>
       <div class="mt-1 flex items-center justify-between">
         <span>每完成一天解锁</span>
-        <span class="font-medium text-zinc-900">¥{{ preview.daily }}</span>
+        <span class="font-medium text-zinc-900">¥{{ yuan(preview.daily) }}</span>
       </div>
     </div>
 

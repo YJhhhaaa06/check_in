@@ -1,4 +1,4 @@
-/** 账单里的一条交易 */
+/** 账单里的一条交易。金额单位是分。 */
 export interface BillTxn {
   time: string
   date: string
@@ -97,8 +97,9 @@ export async function parseBill(file: File): Promise<ParseResult> {
 
     const direction = String(r[iDir] ?? '').trim()
     const rawAmount = String(r[iAmount] ?? '').replace(/[^\d.-]/g, '')
-    const amount = Number(rawAmount)
-    if (!Number.isFinite(amount)) continue
+    const parsed = Number(rawAmount)
+    if (!Number.isFinite(parsed)) continue
+    const amount = Math.round(parsed * 100)
 
     txns.push({
       time,
@@ -120,8 +121,6 @@ export async function parseBill(file: File): Promise<ParseResult> {
     }
   }
 
-  summary.expense = round2(summary.expense)
-  summary.income = round2(summary.income)
   return { txns, summary }
 }
 
@@ -134,18 +133,14 @@ export function guessCategory(t: BillTxn): ExcludeCategory {
   return 'none'
 }
 
-/** 把支出按天聚合，忽略被剔除的与收入的 */
+/** 把支出按天聚合，忽略被剔除的与收入的。返回的金额单位是分。 */
 export function aggregateDaily(rows: ClassifiedTxn[]): { date: string; amount: number }[] {
   const m = new Map<string, number>()
   for (const r of rows) {
     if (r.direction !== '支出' || r.excluded) continue
-    m.set(r.date, round2((m.get(r.date) ?? 0) + r.amount))
+    m.set(r.date, (m.get(r.date) ?? 0) + r.amount)
   }
   return [...m.entries()]
     .map(([date, amount]) => ({ date, amount }))
     .sort((a, b) => a.date.localeCompare(b.date))
-}
-
-export function round2(v: number): number {
-  return Math.round(v * 100) / 100
 }

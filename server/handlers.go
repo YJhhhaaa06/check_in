@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// completionThreshold 完成率低于该值即视为违约。
-const completionThreshold = 60.0
+// completionThreshold 完成率低于该值（百分比）即视为违约。
+const completionThreshold = 60
 
 // ---------- 通用 ----------
 
@@ -91,14 +91,14 @@ func newUUID() string {
 // ---------- 合约视图 ----------
 
 type contractRow struct {
-	ID            int64   `json:"id"`
-	Title         string  `json:"title"`
-	MonthlyBudget float64 `json:"monthlyBudget"`
-	PeriodDays    int     `json:"periodDays"`
-	StartDate     string  `json:"startDate"`
-	InitialQuota  float64 `json:"initialQuota"`
-	DailyUnlock   float64 `json:"dailyUnlock"`
-	Status        string  `json:"status"`
+	ID            int64  `json:"id"`
+	Title         string `json:"title"`
+	MonthlyBudget int64  `json:"monthlyBudget"` // 分
+	PeriodDays    int    `json:"periodDays"`
+	StartDate     string `json:"startDate"`
+	InitialQuota  int64  `json:"initialQuota"` // 分
+	DailyUnlock   int64  `json:"dailyUnlock"`  // 分
+	Status        string `json:"status"`
 }
 
 type dayCell struct {
@@ -113,9 +113,9 @@ type contractView struct {
 	contractRow
 	CheckinDays int       `json:"checkinDays"`
 	Elapsed     int       `json:"elapsed"`
-	Unlocked    float64   `json:"unlocked"`
-	Cap         float64   `json:"cap"`
-	Lost        float64   `json:"lost"`
+	Unlocked    int64     `json:"unlocked"` // 分
+	Cap         int64     `json:"cap"`      // 分
+	Lost        int64     `json:"lost"`     // 分
 	Calendar    []dayCell `json:"calendar"`
 }
 
@@ -194,10 +194,10 @@ func loadContractView(userID, contractID int64) (*contractView, error) {
 
 func handleCreateContract(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Title         string  `json:"title"`
-		MonthlyBudget float64 `json:"monthlyBudget"`
-		PeriodDays    int     `json:"periodDays"`
-		StartDate     string  `json:"startDate"`
+		Title         string `json:"title"`
+		MonthlyBudget int64  `json:"monthlyBudget"` // 分
+		PeriodDays    int    `json:"periodDays"`
+		StartDate     string `json:"startDate"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "请求格式错误")
@@ -354,14 +354,14 @@ func handleCheckin(w http.ResponseWriter, r *http.Request) {
 // ---------- 对账 ----------
 
 type settlementResult struct {
-	TotalSpent     float64 `json:"totalSpent"`
-	Unlocked       float64 `json:"unlocked"`
-	Over           float64 `json:"over"`
-	CompletionRate float64 `json:"completionRate"`
-	CheckinDays    int     `json:"checkinDays"`
-	Elapsed        int     `json:"elapsed"`
-	Verdict        string  `json:"verdict"`
-	Threshold      float64 `json:"threshold"`
+	TotalSpent     int64 `json:"totalSpent"` // 分
+	Unlocked       int64 `json:"unlocked"`   // 分
+	Over           int64 `json:"over"`       // 分
+	CompletionRate int   `json:"completionRate"`
+	CheckinDays    int   `json:"checkinDays"`
+	Elapsed        int   `json:"elapsed"`
+	Verdict        string `json:"verdict"`
+	Threshold      int   `json:"threshold"`
 }
 
 // handleSettlement 接收客户端聚合后的日总额，做月末对账。
@@ -375,8 +375,8 @@ func handleSettlement(w http.ResponseWriter, r *http.Request) {
 
 	var req struct {
 		DailyTotals []struct {
-			Date   string  `json:"date"`
-			Amount float64 `json:"amount"`
+			Date   string `json:"date"`
+			Amount int64  `json:"amount"` // 分
 		} `json:"dailyTotals"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -402,7 +402,7 @@ func handleSettlement(w http.ResponseWriter, r *http.Request) {
 	end := start.AddDate(0, 0, view.PeriodDays-1)
 
 	// 只统计合约周期内的支出
-	total := 0.0
+	var total int64
 	for _, d := range req.DailyTotals {
 		day, perr := time.ParseInLocation("2006-01-02", d.Date, time.Local)
 		if perr != nil || d.Amount <= 0 {
@@ -413,11 +413,10 @@ func handleSettlement(w http.ResponseWriter, r *http.Request) {
 		}
 		total += d.Amount
 	}
-	total = round2(total)
 
-	completion := 0.0
+	completion := 0
 	if view.Elapsed > 0 {
-		completion = round2(float64(view.CheckinDays) / float64(view.Elapsed) * 100)
+		completion = int(float64(view.CheckinDays) / float64(view.Elapsed) * 100)
 	}
 
 	overspent := total > view.Unlocked
@@ -433,7 +432,7 @@ func handleSettlement(w http.ResponseWriter, r *http.Request) {
 		verdict = "low_completion"
 	}
 
-	over := round2(total - view.Unlocked)
+	over := total - view.Unlocked
 	if over < 0 {
 		over = 0
 	}
@@ -506,7 +505,7 @@ func handleGetSettlement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.Over = round2(s.TotalSpent - s.Unlocked)
+	s.Over = s.TotalSpent - s.Unlocked
 	if s.Over < 0 {
 		s.Over = 0
 	}
@@ -556,14 +555,14 @@ type sharedView struct {
 	PeriodDays  int       `json:"periodDays"`
 	CheckinDays int       `json:"checkinDays"`
 	Elapsed     int       `json:"elapsed"`
-	Completion  float64   `json:"completionRate"`
-	Unlocked    float64   `json:"unlocked"`
-	Cap         float64   `json:"cap"`
+	Completion  int       `json:"completionRate"`
+	Unlocked    int64     `json:"unlocked"` // 分
+	Cap         int64     `json:"cap"`      // 分
 	Status      string    `json:"status"`
 	Verdict     string    `json:"verdict"`
-	TotalSpent  float64   `json:"totalSpent"`
-	Over        float64   `json:"over"`
-	Threshold   float64   `json:"threshold"`
+	TotalSpent  int64     `json:"totalSpent"` // 分
+	Over        int64     `json:"over"`       // 分
+	Threshold   int       `json:"threshold"`
 	Calendar    []dayCell `json:"calendar"`
 }
 
@@ -607,16 +606,16 @@ func handleSharedView(w http.ResponseWriter, r *http.Request) {
 		Calendar:    view.Calendar,
 	}
 	if view.Elapsed > 0 {
-		out.Completion = round2(float64(view.CheckinDays) / float64(view.Elapsed) * 100)
+		out.Completion = int(float64(view.CheckinDays) / float64(view.Elapsed) * 100)
 	}
 
-	var totalSpent, unlockedAtSettle, over float64
+	var totalSpent, unlockedAtSettle, over int64
 	err = db.QueryRow(
 		"SELECT total_spent, unlocked_quota, verdict FROM settlements WHERE contract_id = ?", contractID,
 	).Scan(&totalSpent, &unlockedAtSettle, &out.Verdict)
 	if err == nil {
 		out.TotalSpent = totalSpent
-		over = round2(totalSpent - unlockedAtSettle)
+		over = totalSpent - unlockedAtSettle
 		if over < 0 {
 			over = 0
 		}
