@@ -44,7 +44,9 @@ const pct = computed(() =>
 )
 
 const todayCell = computed(() => props.contract.calendar.find((d) => d.isToday))
-const canCheckin = computed(() => !!todayCell.value && !todayCell.value.checked)
+const canCheckin = computed(
+  () => props.contract.status === 'active' && !!todayCell.value && !todayCell.value.checked,
+)
 
 function cellClass(d: DayCell) {
   if (d.checked) return 'bg-zinc-900 text-white'
@@ -121,9 +123,11 @@ async function checkin() {
           ? '打卡中…'
           : canCheckin
             ? `打卡，解锁 ¥${contract.dailyUnlock}`
-            : todayCell && todayCell.checked
-              ? '今天已打卡'
-              : '今天不在周期内'
+            : contract.status !== 'active'
+              ? '合约已结算'
+              : todayCell && todayCell.checked
+                ? '今天已打卡'
+                : '今天不在周期内'
       }}
     </button>
 

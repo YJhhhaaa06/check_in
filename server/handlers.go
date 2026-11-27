@@ -306,16 +306,21 @@ func handleCheckin(w http.ResponseWriter, r *http.Request) {
 
 	var start time.Time
 	var days int
+	var status string
 	err = db.QueryRow(
-		"SELECT start_date, period_days FROM contracts WHERE id = ? AND user_id = ?",
+		"SELECT start_date, period_days, status FROM contracts WHERE id = ? AND user_id = ?",
 		id, currentUser(r),
-	).Scan(&start, &days)
+	).Scan(&start, &days, &status)
 	if err == sql.ErrNoRows {
 		writeError(w, http.StatusNotFound, "合约不存在")
 		return
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "读取合约失败")
+		return
+	}
+	if status != "active" {
+		writeError(w, http.StatusConflict, "合约已结束，无法打卡")
 		return
 	}
 
