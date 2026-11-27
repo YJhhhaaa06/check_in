@@ -507,3 +507,120 @@ func handleGetSettlement(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, s)
 }
+
+// ---------- 监督者 ----------
+
+// handleCreateSupervisor 生成或复用一条只读分享链接。
+func handleCreateSupervisor(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "合约 ID 无效")
+		return
+	}
+	if _, err := loadContractView(currentUser(r), id); err != nil {
+		if err == sql.ErrNoRows {
+			writeError(w, http.StatusNotFound, "合约不存在")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "读取合约失败")
+		return
+	}
+
+	var token string
+	err = db.QueryRow("SELECT token FROM supervisors WHERE contract_id = ? LIMIT 1", id).Scan(&token)
+	if err == nil {
+		writeJSON(w, http.StatusOK, map[string]string{"token": token})
+		return
+	}
+	if err != sql.ErrNoRows {
+		writeError(w, http.StatusInternalServerError, "读取监督链接失败")
+		return
+	}
+
+	token = newUUID()
+	if _, err := db.Exec("INSERT INTO supervisors (contract_id, token) VALUES (?, ?)", id, token); err != nil {
+		writeError(w, http.StatusInternalServerError, "创建监督链接失败")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]string{"token": token})
+}
+
+type sharedView struct {
+	Title       string    `json:"title"`
+	StartDate   string    `json:"startDate"`
+	PeriodDays  int       `json:"periodDays"`
+	CheckinDays int       `json:"checkinDays"`
+	Elapsed     int       `json:"elapsed"`
+	Completion  float64   `json:"completionRate"`
+	Unlocked    float64   `json:"unlocked"`
+	Cap         float64   `json:"cap"`
+	Status      string    `json:"status"`
+	Verdict     string    `json:"verdict"`
+	TotalSpent  float64   `json:"totalSpent"`
+	Over        float64   `json:"over"`
+	Threshold   float64   `json:"threshold"`
+	Calendar    []dayCell `json:"calendar"`
+}
+
+// handleSharedView 供监督者访问，不需要身份，只读。
+func handleSharedView(w http.ResponseWriter, r *http.Request) {
+	token := r.PathValue("token")
+
+	var contractID int64
+	err := db.QueryRow("SELECT contract_id FROM supervisors WHERE token = ?", token).Scan(&contractID)
+	if err == sql.ErrNoRows {
+		writeError(w, http.StatusNotFound, "链接无效")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取链接失败")
+		return
+	}
+
+	var userID int64
+	if err := db.QueryRow("SELECT user_id FROM contracts WHERE id = ?", contractID).Scan(&userID); err != nil {
+		writeError(w, http.StatusInternalServerError, "读取合约失败")
+		return
+	}
+
+	view, err := loadContractView(userID, contractID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取合约失败")
+		return
+	}
+
+	out := sharedView{
+		Title:       view.Title,
+		StartDate:   view.StartDate,
+		PeriodDays:  view.PeriodDays,
+		CheckinDays: view.CheckinDays,
+		Elapsed:     view.Elapsed,
+		Unlocked:    view.Unlocked,
+		Cap:         view.Cap,
+		Status:      view.Status,
+		Threshold:   completionThreshold,
+		Calendar:    view.Calendar,
+	}
+	if view.Elapsed > 0 {
+		out.Completion = round2(float64(view.CheckinDays) / float64(view.Elapsed) * 100)
+	}
+
+	var totalSpent, unlockedAtSettle, over float64
+	err = db.QueryRow(
+		"SELECT total_spent, unlocked_quota, verdict FROM settlements WHERE contract_id = ?", contractID,
+	).Scan(&totalSpent, &unlockedAtSettle, &out.Verdict)
+	if err == nil {
+		out.TotalSpent = totalSpent
+		over = round2(totalSpent - unlockedAtSettle)
+		if over < 0 {
+			over = 0
+		}
+		out.Over = over
+	}
+	if err != nil && err != sql.ErrNoRows {
+		writeError(w, http.StatusInternalServerError, "读取结算失败")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, out)
+}

@@ -46,3 +46,14 @@ CREATE TABLE IF NOT EXISTS settlements (
   PRIMARY KEY (id),
   UNIQUE KEY uk_contract (contract_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 监督者分享链接
+CREATE TABLE IF NOT EXISTS supervisors (
+  id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  contract_id BIGINT UNSIGNED NOT NULL,
+  token       CHAR(36)        NOT NULL,
+  created_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_token (token),
+  KEY idx_contract (contract_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

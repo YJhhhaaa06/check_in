@@ -62,6 +62,28 @@ export const api = {
 
   getSettlement: (id: number) =>
     request<SettlementResult>(`/api/contracts/${id}/settlement`),
+
+  createSupervisor: (id: number) =>
+    request<{ token: string }>(`/api/contracts/${id}/supervisor`, { method: 'POST' }),
+
+  getShared: (token: string) => request<SharedView>(`/api/share/${token}`),
+}
+
+export interface SharedView {
+  title: string
+  startDate: string
+  periodDays: number
+  checkinDays: number
+  elapsed: number
+  completionRate: number
+  unlocked: number
+  cap: number
+  status: string
+  verdict: string
+  totalSpent: number
+  over: number
+  threshold: number
+  calendar: DayCell[]
 }
 
 export type Verdict = 'pass' | 'overspend' | 'low_completion' | 'both'

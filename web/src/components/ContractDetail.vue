@@ -9,6 +9,28 @@ const emit = defineEmits<{ updated: [Contract] }>()
 const submitting = ref(false)
 const error = ref('')
 const showSettlement = ref(false)
+const shareUrl = ref('')
+const shareCopied = ref(false)
+
+async function invite() {
+  error.value = ''
+  try {
+    const r = await api.createSupervisor(props.contract.id)
+    shareUrl.value = `${window.location.origin}/s/${r.token}`
+  } catch (e) {
+    error.value = (e as Error).message
+  }
+}
+
+async function copyShare() {
+  try {
+    await navigator.clipboard.writeText(shareUrl.value)
+    shareCopied.value = true
+    setTimeout(() => (shareCopied.value = false), 2000)
+  } catch {
+    shareCopied.value = false
+  }
+}
 
 function onSettled(_r: SettlementResult) {
   // 结算后合约状态变为 settled，保留页面让用户看到结果卡片
@@ -133,5 +155,18 @@ async function checkin() {
     >
       月末对账
     </button>
+
+    <div v-if="!shareUrl">
+      <button class="w-full text-xs text-zinc-400 underline" @click="invite">
+        邀请一个监督者
+      </button>
+    </div>
+    <div v-else class="rounded-xl bg-white px-4 py-4">
+      <p class="text-xs text-zinc-500">把这个链接发给愿意监督你的人</p>
+      <p class="mt-2 break-all text-xs text-zinc-700">{{ shareUrl }}</p>
+      <button class="mt-3 text-xs font-medium text-zinc-900 underline" @click="copyShare">
+        {{ shareCopied ? '已复制' : '复制链接' }}
+      </button>
+    </div>
   </section>
 </template>

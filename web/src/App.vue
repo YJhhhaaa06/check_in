@@ -3,6 +3,11 @@ import { onMounted, ref } from 'vue'
 import { api, type Contract } from './api'
 import ContractForm from './components/ContractForm.vue'
 import ContractDetail from './components/ContractDetail.vue'
+import SuperviseView from './components/SuperviseView.vue'
+
+// 没有路由库：/s/{token} 是监督者的只读页，其余都进主流程
+const shareMatch = window.location.pathname.match(/^\/s\/([^/]+)$/)
+const shareToken = ref<string | null>(shareMatch ? shareMatch[1] : null)
 
 const contracts = ref<Contract[]>([])
 const current = ref<Contract | null>(null)
@@ -32,11 +37,14 @@ function onUpdated(c: Contract) {
   contracts.value = contracts.value.map((x) => (x.id === c.id ? c : x))
 }
 
-onMounted(load)
+onMounted(() => {
+  if (!shareToken.value) load()
+})
 </script>
 
 <template>
-  <div class="min-h-screen bg-zinc-50 text-zinc-900">
+  <SuperviseView v-if="shareToken" :token="shareToken" />
+  <div v-else class="min-h-screen bg-zinc-50 text-zinc-900">
     <div class="mx-auto max-w-md px-5 pb-20 pt-10">
       <header class="mb-8">
         <h1 class="text-lg font-semibold tracking-tight">打卡</h1>
