@@ -134,12 +134,29 @@ npm run dev
 
 ## 八、已知问题
 
-- 金额用 `float64` + `round2()`，生产应改成整数「分」
 - `App.vue` 只显示 `contracts[0]`，多合约无法切换
 - 账单解析只支持微信 xlsx，支付宝与 CSV 未做
 - 剔除类别靠关键词匹配，边界情况（药品网购）可能误判
 - 部署时 `/s/*` 需要 SPA fallback 到 `index.html`
 - 打卡日期由服务端取今天，前端不传日期，不要改
+
+## 八点五、金额约定
+
+**全链路整数「分」**，只在展示时除以 100。
+
+| 位置 | 约定 |
+| --- | --- |
+| MySQL | `BIGINT`，单位分 |
+| Go | `int64`，单位分 |
+| JSON | 整数分，例如 `unlocked: 77667` 表示 776.67 元 |
+| 前端 | 请求时 `元 × 100`，展示时用 `web/src/lib/money.ts` 的 `yuan()` |
+
+改动前建的表是 `DECIMAL`，与新代码不兼容，升级时需要重建库：
+
+```powershell
+docker exec mysql8.4 mysql -uroot -pROOT123 -e "DROP DATABASE checkin;"
+# 重启后端会自动建新表
+```
 
 ## 九、建议的下一步
 
