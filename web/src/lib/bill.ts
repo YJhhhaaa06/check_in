@@ -1,5 +1,3 @@
-import * as XLSX from 'xlsx'
-
 /** 账单里的一条交易 */
 export interface BillTxn {
   time: string
@@ -47,6 +45,9 @@ const FIXED_WORDS = [
  * 微信导出的 xlsx 前 17 行是说明文字，表头不在第一行，必须扫描定位。
  */
 export async function parseBill(file: File): Promise<ParseResult> {
+  // 按需加载，避免 xlsx 拖慢首屏
+  const XLSX = await import('xlsx')
+
   const buf = await file.arrayBuffer()
   const wb = XLSX.read(buf, { type: 'array' })
   const sheetName = wb.SheetNames[0]

@@ -53,4 +53,26 @@ export const api = {
 
   checkin: (id: number) =>
     request<Contract>(`/api/contracts/${id}/checkin`, { method: 'POST' }),
+
+  settle: (id: number, dailyTotals: { date: string; amount: number }[]) =>
+    request<SettlementResult>(`/api/contracts/${id}/settlement`, {
+      method: 'POST',
+      body: JSON.stringify({ dailyTotals }),
+    }),
+
+  getSettlement: (id: number) =>
+    request<SettlementResult>(`/api/contracts/${id}/settlement`),
+}
+
+export type Verdict = 'pass' | 'overspend' | 'low_completion' | 'both'
+
+export interface SettlementResult {
+  totalSpent: number
+  unlocked: number
+  over: number
+  completionRate: number
+  checkinDays: number
+  elapsed: number
+  verdict: Verdict
+  threshold: number
 }

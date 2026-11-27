@@ -1,12 +1,19 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { api, type Contract, type DayCell } from '../api'
+import { api, type Contract, type DayCell, type SettlementResult } from '../api'
+import SettlementPanel from './SettlementPanel.vue'
 
 const props = defineProps<{ contract: Contract }>()
 const emit = defineEmits<{ updated: [Contract] }>()
 
 const submitting = ref(false)
 const error = ref('')
+const showSettlement = ref(false)
+
+function onSettled(_r: SettlementResult) {
+  // 结算后合约状态变为 settled，保留页面让用户看到结果卡片
+  showSettlement.value = true
+}
 
 const pct = computed(() =>
   props.contract.cap > 0
@@ -40,7 +47,13 @@ async function checkin() {
 </script>
 
 <template>
-  <section class="space-y-7">
+  <SettlementPanel
+    v-if="showSettlement"
+    :contract="contract"
+    @close="showSettlement = false"
+    @settled="onSettled"
+  />
+  <section v-else class="space-y-7">
     <div>
       <p class="text-sm text-zinc-500">{{ contract.title }}</p>
       <div class="mt-2 flex items-baseline gap-2">
@@ -113,5 +126,12 @@ async function checkin() {
         空格是被浪费掉的日子。每空一天，你少解锁 ¥{{ contract.dailyUnlock }}。
       </p>
     </div>
+
+    <button
+      class="w-full rounded-xl border border-zinc-300 bg-white py-3.5 text-sm font-medium text-zinc-700"
+      @click="showSettlement = true"
+    >
+      月末对账
+    </button>
   </section>
 </template>
