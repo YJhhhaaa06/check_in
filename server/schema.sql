@@ -66,22 +66,35 @@ CREATE TABLE IF NOT EXISTS friend_invites (
   KEY idx_expires (expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 合约
+-- 合约：同一用户同一时间只能有一个周期不重叠的合约
 CREATE TABLE IF NOT EXISTS contracts (
   id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   user_id        BIGINT UNSIGNED NOT NULL,
-  title          VARCHAR(128)    NOT NULL COMMENT '目标名，如「戒外卖」',
-  monthly_budget BIGINT          NOT NULL COMMENT '月度预算 B，单位分',
+  title          VARCHAR(128)    NOT NULL COMMENT '合约名，如「11 月自律」',
   period_days    INT             NOT NULL COMMENT '周期天数 N',
   start_date     DATE            NOT NULL COMMENT '周期起始日',
-  initial_quota  BIGINT          NOT NULL COMMENT '初始额度 I，单位分，预支自 B',
-  daily_unlock   BIGINT          NOT NULL COMMENT '每日解锁 U，单位分',
-  status         VARCHAR(16)     NOT NULL DEFAULT 'active' COMMENT 'active/settled/abandoned',
+  initial_quota  BIGINT          NOT NULL COMMENT '初始额度 I，单位分，开局预支',
+  status         VARCHAR(16)     NOT NULL DEFAULT 'active' COMMENT 'active/settled/abandoned/archived',
   strict             TINYINT(1)  NOT NULL DEFAULT 0 COMMENT '1=严格模式，规则变更会通知监督者',
   extended_due_date  DATE        NULL COMMENT '一次延期后的提交截止日',
   created_at     DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   KEY idx_user_status (user_id, status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 目标版本：同一 goal_key 的多行是同一目标的历史版本，生效区间互不重叠
+CREATE TABLE IF NOT EXISTS contract_goals (
+  id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  contract_id    BIGINT UNSIGNED NOT NULL,
+  goal_key       CHAR(12)        NOT NULL COMMENT '同一目标的所有版本共享',
+  name           VARCHAR(64)     NOT NULL,
+  daily_quota    BIGINT          NOT NULL COMMENT '每日额度，单位分',
+  effective_from DATE            NOT NULL,
+  effective_to   DATE            NULL COMMENT 'NULL 表示仍然有效；删除目标即写入今天',
+  created_at     DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_contract_key (contract_id, goal_key),
+  KEY idx_contract_from (contract_id, effective_from)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- 合约事件：里程碑去重 + 严格模式规则变更
@@ -108,14 +121,16 @@ CREATE TABLE IF NOT EXISTS contract_shares (
   KEY idx_user (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 打卡
+-- 打卡：逐目标记录，quota 是打卡当时的额度快照，避免改额度后追溯历史
 CREATE TABLE IF NOT EXISTS checkins (
   id           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   contract_id  BIGINT UNSIGNED NOT NULL,
+  goal_key     CHAR(12)        NOT NULL,
   checkin_date DATE            NOT NULL,
+  quota        BIGINT          NOT NULL COMMENT '打卡当时的每日额度，单位分',
   created_at   DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
-  UNIQUE KEY uk_contract_date (contract_id, checkin_date)
+  UNIQUE KEY uk_contract_goal_date (contract_id, goal_key, checkin_date)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- 结算

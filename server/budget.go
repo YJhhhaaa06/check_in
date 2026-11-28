@@ -1,57 +1,168 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"time"
 )
 
+// 用户级上限只约束「制定目标时」，不在解锁时做闸门：
+// 只要创建与修改目标时每个自然月的发出额度都不超过 M，运行时就永远不会超。
+
 type budgetView struct {
-	MonthlyBudget int64 `json:"monthlyBudget"`
-	Allocated     int64 `json:"allocated"`
-	Remaining     int64 `json:"remaining"`
+	MonthlyBudget int64  `json:"monthlyBudget"` // M，单位分
+	DailyLimit    int64  `json:"dailyLimit"`    // M ÷ 30，单位分
+	UsedThisMonth int64  `json:"usedThisMonth"` // 本月已发出的额度
+	Remaining     int64  `json:"remaining"`
+	Month         string `json:"month"`
+	DaysInMonth   int    `json:"daysInMonth"`
+}
+
+func loadMonthlyBudget(userID int64) (int64, error) {
+	var total int64
+	err := db.QueryRow("SELECT monthly_budget FROM users WHERE id = ?", userID).Scan(&total)
+	return total, err
 }
 
 func loadBudget(userID int64) (*budgetView, error) {
-	var total int64
-	if err := db.QueryRow("SELECT monthly_budget FROM users WHERE id = ?", userID).Scan(&total); err != nil {
+	total, err := loadMonthlyBudget(userID)
+	if err != nil {
 		return nil, err
 	}
-	var allocated int64
-	if err := db.QueryRow(
-		"SELECT COALESCE(SUM(monthly_budget),0) FROM contracts WHERE user_id = ? AND status = 'active'",
-		userID,
-	).Scan(&allocated); err != nil {
+	today := todayDate()
+	from := monthStart(today)
+	to := monthEndOf(today)
+
+	used, err := otherUsageInMonth(userID, 0, from, to)
+	if err != nil {
 		return nil, err
 	}
-	remaining := total - allocated
+	remaining := total - used
 	if remaining < 0 {
 		remaining = 0
 	}
-	return &budgetView{MonthlyBudget: total, Allocated: allocated, Remaining: remaining}, nil
+	return &budgetView{
+		MonthlyBudget: total,
+		DailyLimit:    total / 30,
+		UsedThisMonth: used,
+		Remaining:     remaining,
+		Month:         monthLabel(today),
+		DaysInMonth:   to.Day(),
+	}, nil
 }
 
-// allocationError 返回空字符串表示可以分配；error 只表示数据库错误。
-func allocationError(userID, oldBudget, newBudget int64) (string, error) {
-	var total int64
-	if err := db.QueryRow("SELECT monthly_budget FROM users WHERE id = ?", userID).Scan(&total); err != nil {
+// otherUsageInMonth 汇总用户其他合约在 [from, to] 内发出的额度。
+func otherUsageInMonth(userID, excludeID int64, from, to time.Time) (int64, error) {
+	rows, err := db.Query(
+		`SELECT id, start_date, period_days, initial_quota
+		   FROM contracts
+		  WHERE user_id = ? AND id <> ? AND status <> 'archived'
+		    AND start_date <= ?
+		    AND DATE_ADD(start_date, INTERVAL period_days - 1 DAY) >= ?`,
+		userID, excludeID, to.Format("2006-01-02"), from.Format("2006-01-02"),
+	)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+
+	type item struct {
+		id      int64
+		start   time.Time
+		days    int
+		initial int64
+	}
+	list := make([]item, 0, 4)
+	for rows.Next() {
+		var it item
+		if err := rows.Scan(&it.id, &it.start, &it.days, &it.initial); err != nil {
+			return 0, err
+		}
+		list = append(list, it)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+
+	total := int64(0)
+	for _, it := range list {
+		goals, err := loadGoals(it.id)
+		if err != nil {
+			return 0, err
+		}
+		end := it.start.AddDate(0, 0, it.days-1)
+		total += contractUsageInMonth(it.initial, it.start, end, goals, from, to)
+	}
+	return total, nil
+}
+
+// budgetCheck 校验合约在每个自然月的发出额度不超过 M。
+// oldGoals 为旧目标集合（新建时传 nil），newGoals 为修改后的集合；参数都是完整集合。
+func budgetCheck(userID, contractID int64, initial int64, start, end time.Time, oldGoals, newGoals []goalVersion) (string, error) {
+	monthly, err := loadMonthlyBudget(userID)
+	if err != nil {
 		return "", err
 	}
-	if total <= 0 {
-		return "请先设置月度总预算", nil
+	if monthly <= 0 {
+		return "请先设置每月可花额度", nil
 	}
-	var allocated int64
-	if err := db.QueryRow(
-		"SELECT COALESCE(SUM(monthly_budget),0) FROM contracts WHERE user_id = ? AND status = 'active'",
-		userID,
-	).Scan(&allocated); err != nil {
-		return "", err
-	}
-	available := total - allocated + oldBudget
-	if newBudget > available {
-		return fmt.Sprintf("超出月度总预算，最多还能分配 ¥%s", moneyText(available)), nil
+
+	for m := monthStart(start); !m.After(end); m = m.AddDate(0, 1, 0) {
+		mEnd := monthEndOf(m)
+		others, err := otherUsageInMonth(userID, contractID, m, mEnd)
+		if err != nil {
+			return "", err
+		}
+		need := contractUsageInMonth(initial, start, end, newGoals, m, mEnd)
+		was := contractUsageInMonth(initial, start, end, oldGoals, m, mEnd)
+		if others+need <= monthly {
+			continue
+		}
+
+		rest := monthly - others - was
+		if rest < 0 {
+			rest = 0
+		}
+		delta := need - was
+		if delta < 0 {
+			delta = 0
+		}
+		return fmt.Sprintf(
+			"%s的额度只剩 ¥%s，这次要多占 ¥%s；把每月可花提到 ¥%s，或把每日额度降下来",
+			monthLabel(m), moneyText(rest), moneyText(delta), moneyText(others+need),
+		), nil
 	}
 	return "", nil
+}
+
+// peakMonthlyUsage 返回已承诺合约里占用最高的自然月，用于限制调低月预算。
+func peakMonthlyUsage(userID int64) (int64, string, error) {
+	var minStart, maxEnd sql.NullTime
+	if err := db.QueryRow(
+		`SELECT MIN(start_date), MAX(DATE_ADD(start_date, INTERVAL period_days - 1 DAY))
+		   FROM contracts WHERE user_id = ? AND status <> 'archived'`, userID,
+	).Scan(&minStart, &maxEnd); err != nil {
+		return 0, "", err
+	}
+	if !minStart.Valid || !maxEnd.Valid {
+		return 0, "", nil
+	}
+
+	peak := int64(0)
+	peakMonth := monthLabel(minStart.Time)
+	for m := monthStart(minStart.Time); !m.After(maxEnd.Time); m = m.AddDate(0, 1, 0) {
+		usage, err := otherUsageInMonth(userID, 0, m, monthEndOf(m))
+		if err != nil {
+			return 0, "", err
+		}
+		if usage > peak {
+			peak = usage
+			peakMonth = monthLabel(m)
+		}
+	}
+	return peak, peakMonth, nil
 }
 
 func handleGetBudget(w http.ResponseWriter, r *http.Request) {
@@ -72,19 +183,20 @@ func handleSetBudget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.MonthlyBudget <= 0 {
-		writeError(w, http.StatusBadRequest, "月度总预算必须大于 0")
+		writeError(w, http.StatusBadRequest, "每月可花额度必须大于 0")
 		return
 	}
 
 	me := currentUser(r)
-	b, err := loadBudget(me)
+	peak, when, err := peakMonthlyUsage(me)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "读取预算失败")
 		return
 	}
-	if req.MonthlyBudget < b.Allocated {
-		writeError(w, http.StatusBadRequest,
-			fmt.Sprintf("总预算不能低于已分配额度 ¥%s", moneyText(b.Allocated)))
+	if req.MonthlyBudget < peak {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf(
+			"%s已经承诺了 ¥%s，每月可花不能低于它", when, moneyText(peak),
+		))
 		return
 	}
 	if _, err := db.Exec(
@@ -93,9 +205,10 @@ func handleSetBudget(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "保存预算失败")
 		return
 	}
-	writeJSON(w, http.StatusOK, budgetView{
-		MonthlyBudget: req.MonthlyBudget,
-		Allocated:     b.Allocated,
-		Remaining:     req.MonthlyBudget - b.Allocated,
-	})
+	b, err := loadBudget(me)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取预算失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, b)
 }

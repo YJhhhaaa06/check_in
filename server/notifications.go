@@ -143,13 +143,23 @@ func insertContractEvent(contractID int64, eventType, dedupeKey, detail string) 
 }
 
 func notifyRuleChange(contractID, actorID int64, actorAccount, contractTitle, detail string) {
-	insertContractEvent(contractID, "rule_changed", "", detail)
-	actor := actorAccount
-	if actor == "" {
-		actor = "对方"
+	notifyRule(contractID, actorID, fmt.Sprintf(
+		"%s 修改了合约「%s」：%s", actorText(actorAccount), contractTitle, detail,
+	))
+}
+
+func actorText(account string) string {
+	if account == "" {
+		return "对方"
 	}
-	notifyContractSupervisors(contractID, actorID, "contract_rule_changed",
-		fmt.Sprintf("%s 修改了合约「%s」：%s", actor, contractTitle, detail))
+	return account
+}
+
+// notifyRule 记录一次规则变更并推送监督者。文案由调用方给全，删目标这类事件要带上
+// 「完成了几次、总额度缩水多少」这种可对照的数字，比形容词更有力。
+func notifyRule(contractID, actorID int64, body string) {
+	insertContractEvent(contractID, "rule_changed", "", body)
+	notifyContractSupervisors(contractID, actorID, "contract_rule_changed", body)
 }
 
 func notifyContractSupervisors(contractID, actorID int64, kind, body string) {

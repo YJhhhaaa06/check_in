@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -11,6 +12,11 @@ import (
 
 // completionThreshold 完成率低于该值（百分比）即视为违约。
 const completionThreshold = 60
+
+// maxPeriodDays 是单个合约的周期上限：再长就看不到对账反馈了。
+const maxPeriodDays = 90
+
+const maxGoals = 12
 
 // ---------- 通用 ----------
 
@@ -28,11 +34,9 @@ func todayDate() time.Time {
 type contractRow struct {
 	ID              int64  `json:"id"`
 	Title           string `json:"title"`
-	MonthlyBudget   int64  `json:"monthlyBudget"` // 分
 	PeriodDays      int    `json:"periodDays"`
 	StartDate       string `json:"startDate"`
 	InitialQuota    int64  `json:"initialQuota"` // 分
-	DailyUnlock     int64  `json:"dailyUnlock"`  // 分
 	Status          string `json:"status"`
 	Strict          bool   `json:"strict"`
 	Deadline        string `json:"deadline"`
@@ -40,22 +44,32 @@ type contractRow struct {
 	SubmissionState string `json:"submissionState"`
 }
 
-type dayCell struct {
-	Date     string `json:"date"`
-	Checked  bool   `json:"checked"`
-	Missed   bool   `json:"missed"`
-	IsToday  bool   `json:"isToday"`
-	IsFuture bool   `json:"isFuture"`
+type goalToday struct {
+	Key          string `json:"key"`
+	Name         string `json:"name"`
+	DailyQuota   int64  `json:"dailyQuota"` // 分
+	CheckedToday bool   `json:"checkedToday"`
+	DoneDays     int    `json:"doneDays"`
+	PastDays     int    `json:"pastDays"`
 }
 
 type contractView struct {
 	contractRow
-	CheckinDays int       `json:"checkinDays"`
-	Elapsed     int       `json:"elapsed"`
-	Unlocked    int64     `json:"unlocked"` // 分
-	Cap         int64     `json:"cap"`      // 分
-	Lost        int64     `json:"lost"`     // 分
-	Calendar    []dayCell `json:"calendar"`
+	TotalQuota     int64       `json:"totalQuota"`  // B，分
+	DailyUnlock    int64       `json:"dailyUnlock"` // 今天的每日解锁，分
+	Unlocked       int64       `json:"unlocked"`    // 分
+	Cap            int64       `json:"cap"`         // 分，等于 TotalQuota
+	Lost           int64       `json:"lost"`        // 分
+	Earned         int64       `json:"earned"`      // 分，已过完整天数赚到
+	Possible       int64       `json:"possible"`    // 分，同期应赚到
+	CompletionRate int         `json:"completionRate"`
+	FullDays       int         `json:"fullDays"`
+	Elapsed        int         `json:"elapsed"`
+	FinishedDays   int         `json:"finishedDays"`
+	TodayEarned    int64       `json:"todayEarned"`
+	TodayPossible  int64       `json:"todayPossible"`
+	Goals          []goalToday `json:"goals"`
+	Calendar       []dayCell   `json:"calendar"`
 }
 
 func loadContractView(userID, contractID int64) (*contractView, error) {
@@ -64,11 +78,10 @@ func loadContractView(userID, contractID int64) (*contractView, error) {
 	var strict int
 	var extended sql.NullTime
 	err := db.QueryRow(
-		`SELECT id, title, monthly_budget, period_days, start_date, initial_quota, daily_unlock,
+		`SELECT id, title, period_days, start_date, initial_quota,
 		        status, strict, extended_due_date
 		   FROM contracts WHERE id = ? AND user_id = ?`, contractID, userID,
-	).Scan(&c.ID, &c.Title, &c.MonthlyBudget, &c.PeriodDays, &start,
-		&c.InitialQuota, &c.DailyUnlock, &c.Status, &strict, &extended)
+	).Scan(&c.ID, &c.Title, &c.PeriodDays, &start, &c.InitialQuota, &c.Status, &strict, &extended)
 	if err != nil {
 		return nil, err
 	}
@@ -82,92 +95,157 @@ func loadContractView(userID, contractID int64) (*contractView, error) {
 		dueDate = extended.Time
 	}
 	c.Deadline = dueDate.Format("2006-01-02")
+	c.SubmissionState = submissionState(c.Status, endDate, dueDate, todayDate())
 
-	checked := map[string]bool{}
-	rows, err := db.Query("SELECT checkin_date FROM checkins WHERE contract_id = ?", contractID)
+	goals, err := loadGoals(contractID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var d time.Time
-		if err := rows.Scan(&d); err != nil {
-			return nil, err
-		}
-		checked[d.Format("2006-01-02")] = true
-	}
-	if err := rows.Err(); err != nil {
+	checkins, err := loadCheckins(contractID)
+	if err != nil {
 		return nil, err
 	}
 
-	q := newQuota(c.MonthlyBudget, c.PeriodDays)
 	today := todayDate()
-	c.SubmissionState = submissionState(c.Status, endDate, dueDate, today)
+	st := computeStats(start, endDate, c.InitialQuota, goals, checkins, today)
 
-	cal := make([]dayCell, 0, c.PeriodDays)
-	checkinDays, elapsed, missed := 0, 0, 0
-	for i := 0; i < c.PeriodDays; i++ {
-		d := start.AddDate(0, 0, i)
-		ds := d.Format("2006-01-02")
-		ok := checked[ds]
-		future := d.After(today)
-		isToday := d.Equal(today)
-
-		cal = append(cal, dayCell{
-			Date:     ds,
-			Checked:  ok,
-			Missed:   !ok && !future && !isToday,
-			IsToday:  isToday,
-			IsFuture: future,
+	// 目标列表跟着「参考日」走：未开始时看首日，结束后看末日，便于翻历史。
+	ref := today
+	if ref.Before(start) {
+		ref = start
+	}
+	if ref.After(endDate) {
+		ref = endDate
+	}
+	todayKey := today.Format("2006-01-02")
+	nowGoals := goalsOn(goals, ref)
+	list := make([]goalToday, 0, len(nowGoals))
+	for _, g := range nowGoals {
+		list = append(list, goalToday{
+			Key:          g.Key,
+			Name:         g.Name,
+			DailyQuota:   g.Quota,
+			CheckedToday: checkins[todayKey][g.Key] > 0,
+			DoneDays:     st.GoalDone[g.Key],
+			PastDays:     st.GoalPast[g.Key],
 		})
-		if ok {
-			checkinDays++
-		}
-		if !future {
-			elapsed++
-		}
-		if !ok && !future && !isToday {
-			missed++
-		}
 	}
 
 	return &contractView{
-		contractRow: c,
-		CheckinDays: checkinDays,
-		Elapsed:     elapsed,
-		Unlocked:    q.Unlocked(checkinDays),
-		Cap:         c.MonthlyBudget,
-		Lost:        q.Lost(missed),
-		Calendar:    cal,
+		contractRow:    c,
+		TotalQuota:     st.TotalQuota,
+		DailyUnlock:    st.DailyUnlock,
+		Unlocked:       st.Unlocked,
+		Cap:            st.TotalQuota,
+		Lost:           st.Lost,
+		Earned:         st.EarnedSum,
+		Possible:       st.PossibleSum,
+		CompletionRate: st.CompletionRate,
+		FullDays:       st.FullDays,
+		Elapsed:        st.Elapsed,
+		FinishedDays:   st.FinishedDays,
+		TodayEarned:    st.TodayEarned,
+		TodayPossible:  st.TodayPossible,
+		Goals:          list,
+		Calendar:       st.Calendar,
 	}, nil
+}
+
+// ---------- 目标输入 ----------
+
+type goalInput struct {
+	Name       string `json:"name"`
+	DailyQuota int64  `json:"dailyQuota"` // 分
+}
+
+func buildGoals(in []goalInput, from time.Time) (string, []goalVersion) {
+	if len(in) == 0 {
+		return "至少要有一个目标", nil
+	}
+	if len(in) > maxGoals {
+		return fmt.Sprintf("一个合约最多 %d 个目标", maxGoals), nil
+	}
+	out := make([]goalVersion, 0, len(in))
+	for _, g := range in {
+		name := strings.TrimSpace(g.Name)
+		if name == "" {
+			return "目标名不能为空", nil
+		}
+		if len([]rune(name)) > 64 {
+			return "目标名不能超过 64 字", nil
+		}
+		if g.DailyQuota <= 0 {
+			return "每个目标的每日额度必须大于 0", nil
+		}
+		out = append(out, goalVersion{Key: newGoalKey(), Name: name, Quota: g.DailyQuota, From: from})
+	}
+	return "", out
+}
+
+func insertGoalVersions(contractID int64, goals []goalVersion) error {
+	for _, g := range goals {
+		if _, err := db.Exec(
+			`INSERT INTO contract_goals
+			        (contract_id, goal_key, name, daily_quota, effective_from, effective_to)
+			 VALUES (?, ?, ?, ?, ?, NULL)`,
+			contractID, g.Key, g.Name, g.Quota, g.From.Format("2006-01-02"),
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// overlapContract 保证同一时间只有一个合约：周期不能与任何现有合约重叠。
+func overlapContract(userID int64, start, end time.Time) (string, error) {
+	var title string
+	var s time.Time
+	var n int
+	err := db.QueryRow(
+		`SELECT title, start_date, period_days FROM contracts
+		  WHERE user_id = ? AND status <> 'archived'
+		    AND start_date <= ?
+		    AND DATE_ADD(start_date, INTERVAL period_days - 1 DAY) >= ?
+		  LIMIT 1`,
+		userID, end.Format("2006-01-02"), start.Format("2006-01-02"),
+	).Scan(&title, &s, &n)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("同一时间只能有一个合约，「%s」占着 %s 起 %d 天",
+		title, s.Format("2006-01-02"), n), nil
 }
 
 // ---------- 合约接口 ----------
 
 func handleCreateContract(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Title         string `json:"title"`
-		MonthlyBudget int64  `json:"monthlyBudget"` // 分
-		PeriodDays    int    `json:"periodDays"`
-		StartDate     string `json:"startDate"`
-		Strict        bool   `json:"strict"`
+		Title        string      `json:"title"`
+		InitialQuota int64       `json:"initialQuota"` // 分
+		PeriodDays   int         `json:"periodDays"`
+		StartDate    string      `json:"startDate"`
+		Strict       bool        `json:"strict"`
+		Goals        []goalInput `json:"goals"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "请求格式错误")
 		return
 	}
 
-	req.Title = strings.TrimSpace(req.Title)
-	if req.Title == "" || len([]rune(req.Title)) > 128 {
-		writeError(w, http.StatusBadRequest, "目标名不能为空，且不超过 128 字")
+	title := strings.TrimSpace(req.Title)
+	if title == "" || len([]rune(title)) > 128 {
+		writeError(w, http.StatusBadRequest, "合约名不能为空，且不超过 128 字")
 		return
 	}
-	if req.MonthlyBudget <= 0 {
-		writeError(w, http.StatusBadRequest, "月度预算必须大于 0")
+	if req.InitialQuota < 0 {
+		writeError(w, http.StatusBadRequest, "初始额度不能为负数")
 		return
 	}
-	if req.PeriodDays < 1 || req.PeriodDays > 366 {
-		writeError(w, http.StatusBadRequest, "周期天数需在 1–366 之间")
+	if req.PeriodDays < 1 || req.PeriodDays > maxPeriodDays {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("周期天数需在 1–%d 之间", maxPeriodDays))
 		return
 	}
 	start, err := time.ParseInLocation("2006-01-02", req.StartDate, time.Local)
@@ -175,8 +253,27 @@ func handleCreateContract(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "起始日期格式应为 YYYY-MM-DD")
 		return
 	}
+	if start.Before(todayDate()) {
+		writeError(w, http.StatusBadRequest, "起始日不能早于今天")
+		return
+	}
+	msg, goals := buildGoals(req.Goals, start)
+	if msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
 
-	if msg, err := allocationError(currentUser(r), 0, req.MonthlyBudget); err != nil {
+	end := start.AddDate(0, 0, req.PeriodDays-1)
+	me := currentUser(r)
+
+	if msg, err := overlapContract(me, start, end); err != nil {
+		writeError(w, http.StatusInternalServerError, "读取合约失败")
+		return
+	} else if msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	if msg, err := budgetCheck(me, 0, req.InitialQuota, start, end, nil, goals); err != nil {
 		writeError(w, http.StatusInternalServerError, "读取预算失败")
 		return
 	} else if msg != "" {
@@ -184,12 +281,10 @@ func handleCreateContract(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	q := newQuota(req.MonthlyBudget, req.PeriodDays)
 	res, err := db.Exec(
-		`INSERT INTO contracts (user_id, title, monthly_budget, period_days, start_date, initial_quota, daily_unlock, strict)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		currentUser(r), req.Title, req.MonthlyBudget, req.PeriodDays,
-		start.Format("2006-01-02"), q.Initial, q.Daily, req.Strict,
+		`INSERT INTO contracts (user_id, title, period_days, start_date, initial_quota, strict)
+		 VALUES (?, ?, ?, ?, ?, ?)`,
+		me, title, req.PeriodDays, start.Format("2006-01-02"), req.InitialQuota, req.Strict,
 	)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "创建合约失败")
@@ -200,8 +295,12 @@ func handleCreateContract(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "创建合约失败")
 		return
 	}
+	if err := insertGoalVersions(id, goals); err != nil {
+		writeError(w, http.StatusInternalServerError, "创建目标失败")
+		return
+	}
 
-	view, err := loadContractView(currentUser(r), id)
+	view, err := loadContractView(me, id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "读取合约失败")
 		return
@@ -210,7 +309,11 @@ func handleCreateContract(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleListContracts(w http.ResponseWriter, r *http.Request) {
-	rows, err := db.Query("SELECT id FROM contracts WHERE user_id = ? ORDER BY id DESC", currentUser(r))
+	rows, err := db.Query(
+		"SELECT id FROM contracts WHERE user_id = ? AND status <> 'archived' "+
+			"ORDER BY start_date DESC, id DESC",
+		currentUser(r),
+	)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "读取合约失败")
 		return
@@ -257,54 +360,129 @@ func handleGetContract(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, v)
 }
 
+// activeContractPeriod 确认合约属于当前用户、可打卡，并返回周期。
+func activeContractPeriod(userID, contractID int64) (time.Time, time.Time, int, string, error) {
+	var start time.Time
+	var days int
+	var status string
+	err := db.QueryRow(
+		"SELECT start_date, period_days, status FROM contracts WHERE id = ? AND user_id = ?",
+		contractID, userID,
+	).Scan(&start, &days, &status)
+	if err == sql.ErrNoRows {
+		return time.Time{}, time.Time{}, http.StatusNotFound, "合约不存在", nil
+	}
+	if err != nil {
+		return time.Time{}, time.Time{}, 0, "", err
+	}
+	end := start.AddDate(0, 0, days-1)
+	if status != "active" {
+		return start, end, http.StatusConflict, "合约已结束，无法打卡", nil
+	}
+	today := todayDate()
+	if today.Before(start) {
+		return start, end, http.StatusBadRequest, "合约还没开始", nil
+	}
+	if today.After(end) {
+		return start, end, http.StatusBadRequest, "今天不在合约周期内，无法打卡", nil
+	}
+	return start, end, 0, "", nil
+}
+
 // handleCheckin 只接受「今天」，这是「不能补卡」的落地点。
+// 一次可以勾多个目标，已勾过的会被忽略，方便「全部完成」。
 func handleCheckin(w http.ResponseWriter, r *http.Request) {
+	me := currentUser(r)
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "合约 ID 无效")
 		return
 	}
-
-	var start time.Time
-	var days int
-	var status string
-	err = db.QueryRow(
-		"SELECT start_date, period_days, status FROM contracts WHERE id = ? AND user_id = ?",
-		id, currentUser(r),
-	).Scan(&start, &days, &status)
-	if err == sql.ErrNoRows {
-		writeError(w, http.StatusNotFound, "合约不存在")
+	var req struct {
+		GoalKeys []string `json:"goalKeys"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式错误")
 		return
 	}
+	if len(req.GoalKeys) == 0 {
+		writeError(w, http.StatusBadRequest, "请选择要打卡的目标")
+		return
+	}
+
+	if _, _, status, msg, err := activeContractPeriod(me, id); err != nil {
+		writeError(w, http.StatusInternalServerError, "读取合约失败")
+		return
+	} else if msg != "" {
+		writeError(w, status, msg)
+		return
+	}
+
+	goals, err := loadGoals(id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取目标失败")
+		return
+	}
+	today := todayDate()
+	quota := make(map[string]int64)
+	for _, g := range goalsOn(goals, today) {
+		quota[g.Key] = g.Quota
+	}
+
+	for _, key := range req.GoalKeys {
+		q, ok := quota[key]
+		if !ok {
+			continue
+		}
+		if _, err := db.Exec(
+			`INSERT IGNORE INTO checkins (contract_id, goal_key, checkin_date, quota)
+			 VALUES (?, ?, ?, ?)`,
+			id, key, today.Format("2006-01-02"), q,
+		); err != nil {
+			writeError(w, http.StatusInternalServerError, "打卡失败")
+			return
+		}
+	}
+
+	view, err := loadContractView(me, id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "读取合约失败")
 		return
 	}
-	if status != "active" {
-		writeError(w, http.StatusConflict, "合约已结束，无法打卡")
+	writeJSON(w, http.StatusOK, view)
+}
+
+// handleCancelCheckin 允许撤销今天的勾选，历史日期永远不可改。
+func handleCancelCheckin(w http.ResponseWriter, r *http.Request) {
+	me := currentUser(r)
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "合约 ID 无效")
+		return
+	}
+	key := r.PathValue("key")
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "目标无效")
 		return
 	}
 
-	today := todayDate()
-	end := start.AddDate(0, 0, days-1)
-	if today.Before(start) || today.After(end) {
-		writeError(w, http.StatusBadRequest, "今天不在合约周期内，无法打卡")
+	if _, _, status, msg, err := activeContractPeriod(me, id); err != nil {
+		writeError(w, http.StatusInternalServerError, "读取合约失败")
+		return
+	} else if msg != "" {
+		writeError(w, status, msg)
 		return
 	}
 
-	if _, err = db.Exec(
-		"INSERT INTO checkins (contract_id, checkin_date) VALUES (?, ?)",
-		id, today.Format("2006-01-02"),
+	if _, err := db.Exec(
+		"DELETE FROM checkins WHERE contract_id = ? AND goal_key = ? AND checkin_date = ?",
+		id, key, todayDate().Format("2006-01-02"),
 	); err != nil {
-		if strings.Contains(err.Error(), "Duplicate entry") {
-			writeError(w, http.StatusConflict, "今天已经打过卡了")
-			return
-		}
-		writeError(w, http.StatusInternalServerError, "打卡失败")
+		writeError(w, http.StatusInternalServerError, "撤销打卡失败")
 		return
 	}
 
-	view, err := loadContractView(currentUser(r), id)
+	view, err := loadContractView(me, id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "读取合约失败")
 		return
@@ -318,14 +496,16 @@ type settlementResult struct {
 	TotalSpent     int64  `json:"totalSpent"` // 分
 	Unlocked       int64  `json:"unlocked"`   // 分
 	Over           int64  `json:"over"`       // 分
+	Earned         int64  `json:"earned"`     // 分，已过完整天数赚到的额度
+	Possible       int64  `json:"possible"`   // 分，同期应赚到的额度
 	CompletionRate int    `json:"completionRate"`
-	CheckinDays    int    `json:"checkinDays"`
+	FullDays       int    `json:"fullDays"`
 	Elapsed        int    `json:"elapsed"`
 	Verdict        string `json:"verdict"`
 	Threshold      int    `json:"threshold"`
 }
 
-// handleSettlement 接收客户端聚合后的日总额，做月末对账。
+// handleSettlement 接收客户端聚合后的日总额，做合约级对账。
 // 明细不出浏览器：这里只拿到「每天花了多少」。
 func handleSettlement(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -375,11 +555,7 @@ func handleSettlement(w http.ResponseWriter, r *http.Request) {
 		total += d.Amount
 	}
 
-	completion := 0
-	if view.Elapsed > 0 {
-		completion = int(float64(view.CheckinDays) / float64(view.Elapsed) * 100)
-	}
-
+	completion := view.CompletionRate
 	overspent := total > view.Unlocked
 	lowCompletion := completion < completionThreshold
 
@@ -436,8 +612,10 @@ func handleSettlement(w http.ResponseWriter, r *http.Request) {
 		TotalSpent:     total,
 		Unlocked:       view.Unlocked,
 		Over:           over,
+		Earned:         view.Earned,
+		Possible:       view.Possible,
 		CompletionRate: completion,
-		CheckinDays:    view.CheckinDays,
+		FullDays:       view.FullDays,
 		Elapsed:        view.Elapsed,
 		Verdict:        verdict,
 		Threshold:      completionThreshold,
@@ -463,9 +641,11 @@ func handleGetSettlement(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s := settlementResult{
-		CheckinDays: view.CheckinDays,
-		Elapsed:     view.Elapsed,
-		Threshold:   completionThreshold,
+		Elapsed:   view.Elapsed,
+		FullDays:  view.FullDays,
+		Earned:    view.Earned,
+		Possible:  view.Possible,
+		Threshold: completionThreshold,
 	}
 	err = db.QueryRow(
 		`SELECT total_spent, unlocked_quota, completion_rate, verdict

@@ -66,25 +66,32 @@ func handleCreateSupervisor(w http.ResponseWriter, r *http.Request) {
 }
 
 type sharedView struct {
-	Title           string    `json:"title"`
-	StartDate       string    `json:"startDate"`
-	PeriodDays      int       `json:"periodDays"`
-	CheckinDays     int       `json:"checkinDays"`
-	Elapsed         int       `json:"elapsed"`
-	Completion      int       `json:"completionRate"`
-	Unlocked        int64     `json:"unlocked"` // 分
-	Cap             int64     `json:"cap"`      // 分
-	Status          string    `json:"status"`
-	Verdict         string    `json:"verdict"`
-	TotalSpent      int64     `json:"totalSpent"` // 分
-	Over            int64     `json:"over"`       // 分
-	Threshold       int       `json:"threshold"`
-	Calendar        []dayCell `json:"calendar"`
-	Strict          bool      `json:"strict"`
-	Deadline        string    `json:"deadline"`
-	SubmissionState string    `json:"submissionState"`
-	OwnerAccount    string    `json:"ownerAccount,omitempty"`
-	OwnerName       string    `json:"ownerName,omitempty"`
+	Title           string      `json:"title"`
+	StartDate       string      `json:"startDate"`
+	PeriodDays      int         `json:"periodDays"`
+	CheckinDays     int         `json:"checkinDays"`
+	FullDays        int         `json:"fullDays"`
+	Elapsed         int         `json:"elapsed"`
+	Completion      int         `json:"completionRate"`
+	Unlocked        int64       `json:"unlocked"`   // 分
+	Cap             int64       `json:"cap"`        // 分
+	TotalQuota      int64       `json:"totalQuota"` // 分
+	Earned          int64       `json:"earned"`     // 分
+	Possible        int64       `json:"possible"`   // 分
+	TodayEarned     int64       `json:"todayEarned"`
+	TodayPossible   int64       `json:"todayPossible"`
+	Goals           []goalToday `json:"goals"`
+	Status          string      `json:"status"`
+	Verdict         string      `json:"verdict"`
+	TotalSpent      int64       `json:"totalSpent"` // 分
+	Over            int64       `json:"over"`       // 分
+	Threshold       int         `json:"threshold"`
+	Calendar        []dayCell   `json:"calendar"`
+	Strict          bool        `json:"strict"`
+	Deadline        string      `json:"deadline"`
+	SubmissionState string      `json:"submissionState"`
+	OwnerAccount    string      `json:"ownerAccount,omitempty"`
+	OwnerName       string      `json:"ownerName,omitempty"`
 }
 
 // buildSharedView 汇总一份只读合约视图，匿名链接与好友监督共用。
@@ -102,19 +109,24 @@ func buildSharedView(contractID int64) (*sharedView, error) {
 		Title:           view.Title,
 		StartDate:       view.StartDate,
 		PeriodDays:      view.PeriodDays,
-		CheckinDays:     view.CheckinDays,
+		CheckinDays:     view.FullDays,
+		FullDays:        view.FullDays,
 		Elapsed:         view.Elapsed,
+		Completion:      view.CompletionRate,
 		Unlocked:        view.Unlocked,
 		Cap:             view.Cap,
+		TotalQuota:      view.TotalQuota,
+		Earned:          view.Earned,
+		Possible:        view.Possible,
+		TodayEarned:     view.TodayEarned,
+		TodayPossible:   view.TodayPossible,
+		Goals:           view.Goals,
 		Status:          view.Status,
 		Threshold:       completionThreshold,
 		Calendar:        view.Calendar,
 		Strict:          view.Strict,
 		Deadline:        view.Deadline,
 		SubmissionState: view.SubmissionState,
-	}
-	if view.Elapsed > 0 {
-		out.Completion = int(float64(view.CheckinDays) / float64(view.Elapsed) * 100)
 	}
 
 	var totalSpent, unlockedAtSettle, over int64

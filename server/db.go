@@ -90,33 +90,163 @@ func migrate() error {
 		"ALTER TABLE contracts ADD COLUMN extended_due_date DATE NULL AFTER strict"); err != nil {
 		return err
 	}
-	// 老用户没有总预算：用当前活跃合约的预算之和回填，避免升级后无法新建合约。
+
+	if err := ensureIndex("users", "uk_account",
+		"ALTER TABLE users ADD UNIQUE KEY uk_account (account)"); err != nil {
+		return err
+	}
+	if err := migrateToGoals(); err != nil {
+		return err
+	}
+	if err := archiveOverlappingContracts(); err != nil {
+		return err
+	}
+	return backfillBudgets()
+}
+
+// migrateToGoals 把「一个合约=一个目标」的旧结构升级成目标版本表：
+// 每个旧合约补一条单目标版本，旧打卡补上 goal_key 与额度快照。
+func migrateToGoals() error {
+	legacy, err := columnExists("contracts", "daily_unlock")
+	if err != nil {
+		return err
+	}
+	if legacy {
+		if _, err := db.Exec(
+			`INSERT INTO contract_goals
+			        (contract_id, goal_key, name, daily_quota, effective_from, effective_to)
+			 SELECT c.id, SUBSTRING(MD5(CONCAT(c.id, '-', c.title)), 1, 12),
+			        c.title, c.daily_unlock, c.start_date, NULL
+			   FROM contracts c
+			  WHERE c.daily_unlock > 0
+			    AND NOT EXISTS (SELECT 1 FROM contract_goals g WHERE g.contract_id = c.id)`,
+		); err != nil {
+			return err
+		}
+	}
+
+	if err := ensureColumn("checkins", "goal_key",
+		"ALTER TABLE checkins ADD COLUMN goal_key CHAR(12) NOT NULL DEFAULT '' AFTER contract_id"); err != nil {
+		return err
+	}
+	if err := ensureColumn("checkins", "quota",
+		"ALTER TABLE checkins ADD COLUMN quota BIGINT NOT NULL DEFAULT 0 AFTER checkin_date"); err != nil {
+		return err
+	}
 	if _, err := db.Exec(
-		`UPDATE users u SET monthly_budget = (
-		   SELECT COALESCE(SUM(c.monthly_budget), 0) FROM contracts c
-		    WHERE c.user_id = u.id AND c.status = 'active'
-		 ) WHERE u.monthly_budget = 0`,
+		`UPDATE checkins ck
+		   JOIN contract_goals g ON g.contract_id = ck.contract_id
+		    SET ck.goal_key = g.goal_key, ck.quota = g.daily_quota
+		  WHERE ck.goal_key = ''`,
 	); err != nil {
 		return err
 	}
-	return ensureIndex("users", "uk_account",
-		"ALTER TABLE users ADD UNIQUE KEY uk_account (account)")
+	if err := dropIndexIfExists("checkins", "uk_contract_date"); err != nil {
+		return err
+	}
+	if err := ensureIndex("checkins", "uk_contract_goal_date",
+		"ALTER TABLE checkins ADD UNIQUE KEY uk_contract_goal_date (contract_id, goal_key, checkin_date)"); err != nil {
+		return err
+	}
+
+	if err := dropColumnIfExists("contracts", "monthly_budget"); err != nil {
+		return err
+	}
+	return dropColumnIfExists("contracts", "daily_unlock")
 }
 
-func ensureColumn(table, column, ddl string) error {
+// archiveOverlappingContracts 让历史数据符合「周期不重叠」：被更新合约覆盖的活跃合约改为归档。
+func archiveOverlappingContracts() error {
+	_, err := db.Exec(
+		`UPDATE contracts c
+		   JOIN contracts k ON k.user_id = c.user_id AND k.id > c.id AND k.status = 'active'
+		    SET c.status = 'archived'
+		  WHERE c.status = 'active'
+		    AND c.start_date <= DATE_ADD(k.start_date, INTERVAL k.period_days - 1 DAY)
+		    AND DATE_ADD(c.start_date, INTERVAL c.period_days - 1 DAY) >= k.start_date`,
+	)
+	return err
+}
+
+// backfillBudgets 给从未设置过每月可花的旧用户，按现有合约的月度占用回填。
+func backfillBudgets() error {
+	rows, err := db.Query("SELECT id FROM users WHERE monthly_budget = 0")
+	if err != nil {
+		return err
+	}
+	ids := make([]int64, 0)
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	for _, id := range ids {
+		peak, _, err := peakMonthlyUsage(id)
+		if err != nil {
+			return err
+		}
+		if peak <= 0 {
+			continue
+		}
+		if _, err := db.Exec("UPDATE users SET monthly_budget = ? WHERE id = ?", peak, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func columnExists(table, column string) (bool, error) {
 	var n int
 	if err := db.QueryRow(
 		`SELECT COUNT(*) FROM information_schema.columns
 		  WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?`,
 		table, column,
 	).Scan(&n); err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+func dropColumnIfExists(table, column string) error {
+	ok, err := columnExists(table, column)
+	if err != nil || !ok {
+		return err
+	}
+	_, err = db.Exec("ALTER TABLE `" + table + "` DROP COLUMN `" + column + "`")
+	return err
+}
+
+func dropIndexIfExists(table, index string) error {
+	var n int
+	if err := db.QueryRow(
+		`SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics
+		  WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ?`,
+		table, index,
+	).Scan(&n); err != nil {
 		return err
 	}
 	if n == 0 {
-		_, err := db.Exec(ddl)
+		return nil
+	}
+	_, err := db.Exec("ALTER TABLE `" + table + "` DROP INDEX `" + index + "`")
+	return err
+}
+
+func ensureColumn(table, column, ddl string) error {
+	ok, err := columnExists(table, column)
+	if err != nil || ok {
 		return err
 	}
-	return nil
+	_, err = db.Exec(ddl)
+	return err
 }
 
 func ensureIndex(table, index, ddl string) error {
