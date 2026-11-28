@@ -32,6 +32,11 @@ func main() {
 	mux.Handle("POST /api/contracts/{id}/settlement", withUser(http.HandlerFunc(handleSettlement)))
 	mux.Handle("GET /api/contracts/{id}/settlement", withUser(http.HandlerFunc(handleGetSettlement)))
 	mux.Handle("POST /api/contracts/{id}/supervisor", withUser(http.HandlerFunc(handleCreateSupervisor)))
+	mux.Handle("GET /api/contracts/{id}/shares", requireUser(http.HandlerFunc(handleListContractShares)))
+	mux.Handle("POST /api/contracts/{id}/shares", requireUser(http.HandlerFunc(handleShareContract)))
+	mux.Handle("DELETE /api/contracts/{id}/shares/{userId}", requireUser(http.HandlerFunc(handleUnshareContract)))
+	mux.Handle("GET /api/supervised", requireUser(http.HandlerFunc(handleListSupervised)))
+	mux.Handle("GET /api/supervised/{id}", requireUser(http.HandlerFunc(handleSupervisedView)))
 	mux.HandleFunc("GET /api/share/{token}", handleSharedView)
 
 	addr := ":" + envOr("PORT", "8080")

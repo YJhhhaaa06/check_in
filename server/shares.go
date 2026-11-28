@@ -1,0 +1,362 @@
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"strconv"
+)
+
+type contractShareView struct {
+	ID      int64  `json:"id"`
+	Account string `json:"account"`
+	Name    string `json:"name"`
+	Shared  bool   `json:"shared"`
+}
+
+type supervisedItem struct {
+	ID           int64  `json:"id"`
+	Title        string `json:"title"`
+	Status       string `json:"status"`
+	StartDate    string `json:"startDate"`
+	PeriodDays   int    `json:"periodDays"`
+	OwnerAccount string `json:"ownerAccount"`
+	OwnerName    string `json:"ownerName"`
+}
+
+// ---------- 免登录监督链接 ----------
+
+// handleCreateSupervisor 生成或复用一条只读分享链接。
+func handleCreateSupervisor(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "合约 ID 无效")
+		return
+	}
+	if _, err := loadContractView(currentUser(r), id); err != nil {
+		if err == sql.ErrNoRows {
+			writeError(w, http.StatusNotFound, "合约不存在")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "读取合约失败")
+		return
+	}
+
+	var token string
+	err = db.QueryRow("SELECT token FROM supervisors WHERE contract_id = ? LIMIT 1", id).Scan(&token)
+	if err == nil {
+		writeJSON(w, http.StatusOK, map[string]string{"token": token})
+		return
+	}
+	if err != sql.ErrNoRows {
+		writeError(w, http.StatusInternalServerError, "读取监督链接失败")
+		return
+	}
+
+	token = newUUID()
+	if _, err := db.Exec("INSERT INTO supervisors (contract_id, token) VALUES (?, ?)", id, token); err != nil {
+		writeError(w, http.StatusInternalServerError, "创建监督链接失败")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]string{"token": token})
+}
+
+type sharedView struct {
+	Title        string    `json:"title"`
+	StartDate    string    `json:"startDate"`
+	PeriodDays   int       `json:"periodDays"`
+	CheckinDays  int       `json:"checkinDays"`
+	Elapsed      int       `json:"elapsed"`
+	Completion   int       `json:"completionRate"`
+	Unlocked     int64     `json:"unlocked"` // 分
+	Cap          int64     `json:"cap"`      // 分
+	Status       string    `json:"status"`
+	Verdict      string    `json:"verdict"`
+	TotalSpent   int64     `json:"totalSpent"` // 分
+	Over         int64     `json:"over"`       // 分
+	Threshold    int       `json:"threshold"`
+	Calendar     []dayCell `json:"calendar"`
+	OwnerAccount string    `json:"ownerAccount,omitempty"`
+	OwnerName    string    `json:"ownerName,omitempty"`
+}
+
+// buildSharedView 汇总一份只读合约视图，匿名链接与好友监督共用。
+func buildSharedView(contractID int64) (*sharedView, error) {
+	var userID int64
+	if err := db.QueryRow("SELECT user_id FROM contracts WHERE id = ?", contractID).Scan(&userID); err != nil {
+		return nil, err
+	}
+	view, err := loadContractView(userID, contractID)
+	if err != nil {
+		return nil, err
+	}
+
+	out := &sharedView{
+		Title:       view.Title,
+		StartDate:   view.StartDate,
+		PeriodDays:  view.PeriodDays,
+		CheckinDays: view.CheckinDays,
+		Elapsed:     view.Elapsed,
+		Unlocked:    view.Unlocked,
+		Cap:         view.Cap,
+		Status:      view.Status,
+		Threshold:   completionThreshold,
+		Calendar:    view.Calendar,
+	}
+	if view.Elapsed > 0 {
+		out.Completion = int(float64(view.CheckinDays) / float64(view.Elapsed) * 100)
+	}
+
+	var totalSpent, unlockedAtSettle, over int64
+	err = db.QueryRow(
+		"SELECT total_spent, unlocked_quota, verdict FROM settlements WHERE contract_id = ?", contractID,
+	).Scan(&totalSpent, &unlockedAtSettle, &out.Verdict)
+	if err == nil {
+		out.TotalSpent = totalSpent
+		over = totalSpent - unlockedAtSettle
+		if over < 0 {
+			over = 0
+		}
+		out.Over = over
+	}
+	if err != nil && err != sql.ErrNoRows {
+		return nil, err
+	}
+	return out, nil
+}
+
+// handleSharedView 供免登录监督链接访问，只读。
+func handleSharedView(w http.ResponseWriter, r *http.Request) {
+	token := r.PathValue("token")
+
+	var contractID int64
+	err := db.QueryRow("SELECT contract_id FROM supervisors WHERE token = ?", token).Scan(&contractID)
+	if err == sql.ErrNoRows {
+		writeError(w, http.StatusNotFound, "链接无效")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取链接失败")
+		return
+	}
+
+	out, err := buildSharedView(contractID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取合约失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// ---------- 好友分享 ----------
+
+func areFriends(a, b int64) (bool, error) {
+	var n int
+	err := db.QueryRow(
+		"SELECT COUNT(*) FROM friendships WHERE user_id = ? AND friend_id = ?", a, b,
+	).Scan(&n)
+	return n > 0, err
+}
+
+func ownsContract(userID, contractID int64) (bool, error) {
+	var n int
+	err := db.QueryRow(
+		"SELECT COUNT(*) FROM contracts WHERE id = ? AND user_id = ?", contractID, userID,
+	).Scan(&n)
+	return n > 0, err
+}
+
+// handleListContractShares 返回所有好友及其是否已分享。
+func handleListContractShares(w http.ResponseWriter, r *http.Request) {
+	me := currentUser(r)
+	contractID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "合约 ID 无效")
+		return
+	}
+	owns, err := ownsContract(me, contractID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取合约失败")
+		return
+	}
+	if !owns {
+		writeError(w, http.StatusNotFound, "合约不存在")
+		return
+	}
+
+	rows, err := db.Query(
+		`SELECT u.id, u.account, u.name, (cs.id IS NOT NULL) AS shared
+		   FROM friendships f
+		   JOIN users u ON u.id = f.friend_id
+		   LEFT JOIN contract_shares cs ON cs.contract_id = ? AND cs.user_id = u.id
+		  WHERE f.user_id = ?
+		  ORDER BY u.account`, contractID, me,
+	)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取分享失败")
+		return
+	}
+	defer rows.Close()
+
+	out := make([]contractShareView, 0)
+	for rows.Next() {
+		var v contractShareView
+		var shared int
+		if err := rows.Scan(&v.ID, &v.Account, &v.Name, &shared); err != nil {
+			writeError(w, http.StatusInternalServerError, "读取分享失败")
+			return
+		}
+		v.Shared = shared == 1
+		out = append(out, v)
+	}
+	if err := rows.Err(); err != nil {
+		writeError(w, http.StatusInternalServerError, "读取分享失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func handleShareContract(w http.ResponseWriter, r *http.Request) {
+	me := currentUser(r)
+	contractID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "合约 ID 无效")
+		return
+	}
+	var req struct {
+		UserID int64 `json:"userId"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.UserID == 0 {
+		writeError(w, http.StatusBadRequest, "请选择好友")
+		return
+	}
+
+	owns, err := ownsContract(me, contractID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "分享失败")
+		return
+	}
+	if !owns {
+		writeError(w, http.StatusNotFound, "合约不存在")
+		return
+	}
+	ok, err := areFriends(me, req.UserID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "分享失败")
+		return
+	}
+	if !ok {
+		writeError(w, http.StatusBadRequest, "只能分享给好友")
+		return
+	}
+	if _, err := db.Exec(
+		"INSERT IGNORE INTO contract_shares (contract_id, user_id) VALUES (?, ?)",
+		contractID, req.UserID,
+	); err != nil {
+		writeError(w, http.StatusInternalServerError, "分享失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func handleUnshareContract(w http.ResponseWriter, r *http.Request) {
+	me := currentUser(r)
+	contractID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "合约 ID 无效")
+		return
+	}
+	userID, err := strconv.ParseInt(r.PathValue("userId"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "好友 ID 无效")
+		return
+	}
+	owns, err := ownsContract(me, contractID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "取消分享失败")
+		return
+	}
+	if !owns {
+		writeError(w, http.StatusNotFound, "合约不存在")
+		return
+	}
+	if _, err := db.Exec(
+		"DELETE FROM contract_shares WHERE contract_id = ? AND user_id = ?",
+		contractID, userID,
+	); err != nil {
+		writeError(w, http.StatusInternalServerError, "取消分享失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// handleListSupervised 返回分享给我的合约。
+func handleListSupervised(w http.ResponseWriter, r *http.Request) {
+	rows, err := db.Query(
+		`SELECT c.id, c.title, c.status, DATE_FORMAT(c.start_date, '%Y-%m-%d'), c.period_days,
+		        u.account, u.name
+		   FROM contract_shares cs
+		   JOIN contracts c ON c.id = cs.contract_id
+		   JOIN users u ON u.id = c.user_id
+		  WHERE cs.user_id = ?
+		  ORDER BY c.id DESC`, currentUser(r),
+	)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取监督列表失败")
+		return
+	}
+	defer rows.Close()
+
+	out := make([]supervisedItem, 0)
+	for rows.Next() {
+		var v supervisedItem
+		if err := rows.Scan(
+			&v.ID, &v.Title, &v.Status, &v.StartDate, &v.PeriodDays, &v.OwnerAccount, &v.OwnerName,
+		); err != nil {
+			writeError(w, http.StatusInternalServerError, "读取监督列表失败")
+			return
+		}
+		out = append(out, v)
+	}
+	if err := rows.Err(); err != nil {
+		writeError(w, http.StatusInternalServerError, "读取监督列表失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// handleSupervisedView 返回好友分享给我的合约详情，需要登录且确实被分享。
+func handleSupervisedView(w http.ResponseWriter, r *http.Request) {
+	me := currentUser(r)
+	contractID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "合约 ID 无效")
+		return
+	}
+
+	var ownerAccount, ownerName string
+	err = db.QueryRow(
+		`SELECT u.account, u.name
+		   FROM contract_shares cs
+		   JOIN contracts c ON c.id = cs.contract_id
+		   JOIN users u ON u.id = c.user_id
+		  WHERE cs.contract_id = ? AND cs.user_id = ?`, contractID, me,
+	).Scan(&ownerAccount, &ownerName)
+	if err == sql.ErrNoRows {
+		writeError(w, http.StatusNotFound, "合约不存在或未分享给你")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取合约失败")
+		return
+	}
+
+	out, err := buildSharedView(contractID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取合约失败")
+		return
+	}
+	out.OwnerAccount = ownerAccount
+	out.OwnerName = ownerName
+	writeJSON(w, http.StatusOK, out)
+}
