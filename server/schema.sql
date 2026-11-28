@@ -26,6 +26,30 @@ CREATE TABLE IF NOT EXISTS sessions (
   KEY idx_expires (expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- 好友申请，pending / accepted / declined
+CREATE TABLE IF NOT EXISTS friend_requests (
+  id           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  from_user_id BIGINT UNSIGNED NOT NULL,
+  to_user_id   BIGINT UNSIGNED NOT NULL,
+  status       VARCHAR(16)     NOT NULL DEFAULT 'pending' COMMENT 'pending/accepted/declined',
+  created_at   DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  responded_at DATETIME        NULL,
+  PRIMARY KEY (id),
+  KEY idx_to_status (to_user_id, status),
+  KEY idx_from_status (from_user_id, status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 好友关系，双向各存一行，方便「我的好友」直接查询
+CREATE TABLE IF NOT EXISTS friendships (
+  id         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id    BIGINT UNSIGNED NOT NULL,
+  friend_id  BIGINT UNSIGNED NOT NULL,
+  created_at DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_pair (user_id, friend_id),
+  KEY idx_friend (friend_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 -- 合约
 CREATE TABLE IF NOT EXISTS contracts (
   id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -40,6 +64,17 @@ CREATE TABLE IF NOT EXISTS contracts (
   created_at     DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   KEY idx_user_status (user_id, status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 合约分享给好友，只读监督
+CREATE TABLE IF NOT EXISTS contract_shares (
+  id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  contract_id BIGINT UNSIGNED NOT NULL,
+  user_id     BIGINT UNSIGNED NOT NULL COMMENT '被分享的好友',
+  created_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_contract_user (contract_id, user_id),
+  KEY idx_user (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- 打卡
