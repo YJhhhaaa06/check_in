@@ -1,6 +1,6 @@
 # 交接文档
 
-> 最后更新 2026-11-28。MVP 六件事、账号、好友、合约分享、站内通知、严格模式、提交状态机与好友邀请链接已完成，接口级与浏览器验证通过。
+> 最后更新 2026-11-28。MVP 六件事、账号、好友、邀请、合约分享、站内通知、严格模式、提交状态机、共享预算与多合约已完成，接口级与浏览器验证通过。
 
 ## 一、当前状态
 
@@ -19,6 +19,7 @@
 | NOTIFY-1 | 站内通知、未读徽标、好友 / 分享 / 对账事件 | 完成 |
 | STRICT-1 | 严格模式、规则编辑、退出与监督者清单变更通知 | 完成 |
 | STATE-1 | 提交状态机、一次延期、D+3/7/14 里程碑通知 | 完成 |
+| BUDGET-1 | 共享月度总预算、分配校验、多合约切换 | 完成 |
 
 ## 二、启动方式
 
@@ -66,6 +67,7 @@ npm run dev
 | 社交模型 | 全局好友 + 合约分享；好友通过账号精确查找或一次性邀请链接，合约由所有者显式分享 | 邀请链接一次性、7 天有效；新增好友仍需对方接受 |
 | 严格模式 | 可改目标与预算；周期与起始日不可改；规则变更、退出、监督者清单变更都会通知监督者 | 修改预算会按新预算重算额度；规则编辑范围有限 |
 | 提交状态机 | 由提交截止日推导待对账 / 逾期 / 未提交 / 未提交违约；一次延期 7 天，仅 D+0..D+6 可用 | 延期只延后提交，不延后合约周期；里程碑由定时扫描触发 |
+| 预算模型 | 用户一个月度总预算，各合约分配额度；活跃合约预算之和不能超过总预算 | 结算是释放额度；旧用户按活跃合约预算之和回填 |
 
 账号不发送任何邮件，注册页已提示「忘记密码无法找回」。登录后可改密码，改密码会让其他设备退出。
 
@@ -186,13 +188,29 @@ npm run dev
 
 邀请测试账号（密码均为 `password123`）：`va170440@example.com`（邀请人）、`vb170440@example.com`（被邀请人）。浏览器已消费一次邀请；要再试，登录邀请人后在「好友」页重新生成。
 
+### 共享预算与多合约（2026-11-28）
+
+| 场景 | 结果 |
+| --- | --- |
+| 设置总预算 | 新用户 0；设置 5000 元后总预算 / 剩余正确 |
+| 分配校验 | 3000 + 2000 可创建；再建 1000 拒绝；总预算 5000 时把 3000 编辑到 4000 拒绝 |
+| 提高总预算 | 5000 → 6000 后可把 3000 提到 4000；总预算不能低于已分配 |
+| 结算释放 | 结算 2000 元合约后释放额度，可再分配 2000 元 |
+| 用户隔离 | 另一个用户预算独立；未设置总预算不能建合约 |
+| 游客继承 | 游客设置预算并建合约，注册后预算与合约都保留 |
+| 多合约 UI | 预算卡显示总预算 / 已分配 / 剩余；合约标签可切换；新建表单显示剩余预算并阻止超分配 |
+
+接口级 42 项断言全部通过。浏览器：`ui171131@example.com` 的预算卡显示总预算 6000 / 已分配 5000 / 剩余 1000，两个合约标签可切换，新建表单显示剩余 1000 并标记超出。
+
+共享预算测试账号（密码 `password123`）：`ui171131@example.com`，合约「多合约A-171131」「多合约B-171131」。
+
 ### 前端
 
 - `npm run build` 通过（含 `vue-tsc` 类型检查）
-- 首屏 125KB，xlsx 拆成独立 chunk（420KB，按需加载）
+- 首屏 131KB，xlsx 拆成独立 chunk（420KB，按需加载）
 - Vite proxy 转发正常
 
-**已验证**：账号注册、登录态头部、好友列表、邀请链接生成与接受、分享面板、我监督的、只读详情、通知徽标与列表、严格模式与规则编辑、提交状态与延期（browser_use）。**未验证**：合约创建、打卡、账单上传与对账的浏览器交互。
+**已验证**：账号注册、登录态头部、好友列表、邀请链接生成与接受、分享面板、我监督的、只读详情、通知徽标与列表、严格模式与规则编辑、提交状态与延期、共享预算与多合约切换（browser_use）。**未验证**：合约创建、打卡、账单上传与对账的浏览器交互。
 
 ## 五、接口清单
 
@@ -204,6 +222,8 @@ npm run dev
 | POST | `/api/auth/logout` | 退出，删除当前会话 |
 | GET | `/api/auth/me` | 当前身份；游客返回 `authenticated:false`，不创建游客 |
 | POST | `/api/auth/password` | 修改密码，需登录 |
+| GET | `/api/budget` | 当前用户总预算 / 已分配 / 剩余 |
+| PUT | `/api/budget` | 设置或调整月度总预算 |
 | GET | `/api/friends` | 好友列表 |
 | DELETE | `/api/friends/{id}` | 解除好友，同时撤销双方分享 |
 | GET | `/api/friends/requests` | 收到的 / 发出的待处理申请 |
@@ -245,13 +265,14 @@ npm run dev
 | `quota.go` | `newQuota()` / `Unlocked()` / `Lost()`，纯函数 |
 | `friends.go` | 好友申请、接受 / 拒绝、列表、解除 |
 | `friend_invites.go` | 一次性好友邀请链接：生成 / 复用、公开预览、接受 |
+| `budget.go` | 用户月度总预算、已分配 / 剩余、分配校验 |
 | `shares.go` | 免登录监督链接、合约分享、我监督的与只读视图 |
 | `notifications.go` | 站内通知写入、列表、已读；对账 / 规则变更通知监督者 |
 | `contract_rules.go` | 编辑目标与预算、严格模式开关、一次延期 |
 | `milestones.go` | 提交状态推导、D+3/7/14 里程碑扫描与通知 |
 | `milestones_test.go` | `submissionState` 边界单测 |
 | `handlers.go` | 合约、打卡、对账；对账变化时触发通知 |
-| `schema.sql` | `users` / `sessions` / `friend_requests` / `friendships` / `friend_invites` / `contracts` / `contract_shares` / `contract_events` / `checkins` / `settlements` / `supervisors` / `notifications` |
+| `schema.sql` | `users`（含 `monthly_budget`） / `sessions` / `friend_requests` / `friendships` / `friend_invites` / `contracts` / `contract_shares` / `contract_events` / `checkins` / `settlements` / `supervisors` / `notifications` |
 
 ### web/src/
 
@@ -260,13 +281,15 @@ npm run dev
 | `api.ts` | 类型与请求封装 |
 | `lib/bill.ts` | 微信账单解析、分类、日总额聚合 |
 | `lib/state.ts` | 提交状态文案、提示与颜色 |
-| `App.vue` | `/s/{token}` 与 `/f/{token}` 分流；四个标签；通知点击时区分自己的合约与他人的合约 |
+| `App.vue` | `/s/{token}` 与 `/f/{token}` 分流；四个标签；预算卡、多合约切换、新建合约、通知点击路由 |
 | `components/AuthModal.vue` | 登录 / 注册 / 修改密码弹窗 |
+| `components/BudgetCard.vue` | 月度总预算 / 已分配 / 剩余 |
+| `components/BudgetModal.vue` | 设置或调整月度总预算 |
 | `components/FriendInviteView.vue` | 好友邀请接受页，未登录时内嵌登录 / 注册 |
 | `components/FriendsView.vue` | 添加好友、邀请链接、待处理申请、好友列表 |
 | `components/NotificationsView.vue` | 通知列表、未读圆点、点击跳转；所有 `contract_*` 事件可点 |
-| `components/EditContractModal.vue` | 修改目标名与月度预算 |
-| `components/ContractForm.vue` | 创建表单 + 额度预览 + 严格模式开关 |
+| `components/EditContractModal.vue` | 修改目标名与月度预算，校验总预算上限 |
+| `components/ContractForm.vue` | 创建表单 + 额度预览 + 严格模式 + 剩余预算提示 |
 | `components/ContractDetail.vue` | 额度、统计、打卡、日历、提交状态、延期、编辑规则、严格模式、对账、好友监督 |
 | `components/SharePanel.vue` | 合约分享给好友 / 撤销 |
 | `components/SupervisedList.vue` | 我监督的合约列表，带提交状态 |
@@ -275,7 +298,6 @@ npm run dev
 
 ## 七、设计里已有但本期未实现
 
-- 多目标 UI（数据层只有一个合约显示）
 - 手动记账
 - 冷静期倒计时
 - 生产部署（Go `embed` 打包单二进制）
@@ -294,7 +316,9 @@ npm run dev
 - 里程碑由启动时与定时扫描触发（`MILESTONE_INTERVAL` 默认 `5m`），停机期间的通知会延迟到下次扫描
 - `contract_events` 只用于去重与记录，没有事件时间线 UI
 - 严格模式下新增监督者会同时收到分享通知和「加入监督者」的规则变更通知，可能重复
-- `App.vue` 只显示 `contracts[0]`，多合约无法切换
+- 总预算只约束活跃合约的预算之和；已结算合约会释放额度，未结算的过期合约仍占用额度
+- 总预算不能低于已分配；旧用户升级时按活跃合约预算之和回填
+- 多合约标签是横向平铺，合约很多时会很长，没有分页或搜索
 - 账单解析只支持微信 xlsx，支付宝与 CSV 未做
 - 剔除类别靠关键词匹配，边界情况（药品网购）可能误判
 - 部署时 `/s/*` 与 `/f/*` 都需要 SPA fallback 到 `index.html`
@@ -320,6 +344,6 @@ docker exec mysql8.4 mysql -uroot -pROOT123 -e "DROP DATABASE checkin;"
 
 ## 九、建议的下一步
 
-1. 多合约 UI 与跨合约总预算约束
-2. 生产部署（Go 单二进制 + nginx 反代 + `/s/*`、`/f/*` SPA fallback）
-3. 人工走查合约创建、打卡、账单上传与对账（账号、好友、邀请、分享、通知、严格模式已在浏览器验证）
+1. 生产部署（Go 单二进制 + nginx 反代 + `/s/*`、`/f/*` SPA fallback）
+2. 人工走查合约创建、打卡、账单上传与对账（账号、好友、邀请、分享、通知、严格模式、预算已在浏览器验证）
+3. 视产品节奏再补手动记账与冷静期倒计时
