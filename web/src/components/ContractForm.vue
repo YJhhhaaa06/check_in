@@ -16,6 +16,7 @@ const title = ref('')
 const budget = ref<number | string>(3000)
 const days = ref<number | string>(30)
 const startDate = ref(todayLocal())
+const strict = ref(false)
 const error = ref('')
 const submitting = ref(false)
 
@@ -40,6 +41,7 @@ async function submit() {
       monthlyBudget: Math.round(Number(budget.value) * 100),
       periodDays: Math.round(Number(days.value)),
       startDate: startDate.value,
+      strict: strict.value,
     })
     emit('created', c)
   } catch (e) {
@@ -94,6 +96,16 @@ async function submit() {
         class="w-full rounded-xl border border-zinc-200 bg-white px-4 py-3 text-base outline-none focus:border-zinc-900"
       />
     </div>
+
+    <label class="flex items-start gap-3 rounded-xl border border-zinc-200 bg-white px-4 py-3">
+      <input v-model="strict" type="checkbox" class="mt-1 h-4 w-4 accent-zinc-900" />
+      <span>
+        <span class="block text-sm font-medium text-zinc-700">严格模式</span>
+        <span class="mt-1 block text-xs leading-relaxed text-zinc-500">
+          开启后，修改目标、预算或监督者会被通知；退出严格模式也会被通知。
+        </span>
+      </span>
+    </label>
 
     <div v-if="preview" class="rounded-xl bg-zinc-100 px-4 py-3 text-sm text-zinc-600">
       <div class="flex items-center justify-between">

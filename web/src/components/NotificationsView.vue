@@ -14,18 +14,16 @@ function timeText(ts: number) {
 }
 
 function actionable(item: NotificationItem) {
-  if (item.type === 'friend_request' || item.type === 'friend_accepted') return true
-  return (
-    (item.type === 'contract_shared' || item.type === 'contract_settled') && !!item.contractId
-  )
+  if (item.type.startsWith('friend_')) return true
+  return item.type.startsWith('contract_') && !!item.contractId
 }
 
 function open(item: NotificationItem) {
-  if (item.type === 'friend_request' || item.type === 'friend_accepted') {
+  if (item.type.startsWith('friend_')) {
     emit('openFriends')
     return
   }
-  if ((item.type === 'contract_shared' || item.type === 'contract_settled') && item.contractId) {
+  if (item.type.startsWith('contract_') && item.contractId) {
     emit('openContract', item.contractId)
   }
 }

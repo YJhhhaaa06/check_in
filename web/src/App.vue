@@ -79,6 +79,16 @@ function onUpdated(c: Contract) {
   contracts.value = contracts.value.map((x) => (x.id === c.id ? c : x))
 }
 
+function openContract(id: number) {
+  const own = contracts.value.find((c) => c.id === id)
+  if (own) {
+    current.value = own
+    tab.value = 'main'
+    return
+  }
+  supervisedId.value = id
+}
+
 function onAuthDone(user: Me) {
   me.value = user
   authMode.value = null
@@ -233,7 +243,7 @@ onMounted(() => {
         v-else
         :items="notifications"
         @open-friends="tab = 'friends'"
-        @open-contract="(id) => (supervisedId = id)"
+        @open-contract="openContract"
       />
     </div>
 

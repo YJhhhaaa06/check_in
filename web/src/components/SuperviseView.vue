@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { api, type DayCell, type SharedView } from '../api'
 import { yuan } from '../lib/money'
+import { stateLabel, stateTone } from '../lib/state'
 
 const props = defineProps<{ token?: string; contractId?: number; showBack?: boolean }>()
 const emit = defineEmits<{ back: [] }>()
@@ -26,7 +27,9 @@ onMounted(async () => {
   }
 })
 
-const settled = computed(() => data.value?.status === 'settled')
+const settled = computed(
+  () => data.value?.submissionState === 'settled' || data.value?.status === 'settled',
+)
 const verdictText = computed(() => {
   const v = data.value?.verdict
   if (!v) return ''
@@ -44,6 +47,17 @@ const verdictText = computed(() => {
   }
 })
 const failed = computed(() => settled.value && data.value?.verdict !== 'pass')
+const stateClass = computed(() => {
+  if (!data.value) return 'text-zinc-900'
+  if (settled.value && data.value.verdict !== 'pass') return 'text-red-600'
+  return stateTone(data.value.submissionState)
+})
+
+function supervisorHint(state: string) {
+  if (state === 'missing') return '已超过 7 天未提交对账'
+  if (state === 'defaulted') return '已超过 14 天未提交，视为违约'
+  return ''
+}
 
 function cellClass(d: DayCell) {
   if (d.checked) return 'bg-zinc-900 text-white'
@@ -72,6 +86,12 @@ function cellClass(d: DayCell) {
         <header class="mb-8">
           <p class="text-xs text-zinc-400">你正在监督</p>
           <h1 class="mt-1 text-lg font-semibold tracking-tight">{{ data.title }}</h1>
+          <span
+            v-if="data.strict"
+            class="mt-2 inline-block rounded-full bg-zinc-900 px-2 py-0.5 text-[10px] font-medium text-white"
+          >
+            严格模式
+          </span>
           <p v-if="data.ownerAccount" class="mt-1 text-xs text-zinc-400">
             由 {{ data.ownerName || data.ownerAccount }} 分享
           </p>
@@ -82,15 +102,21 @@ function cellClass(d: DayCell) {
 
         <div class="rounded-2xl bg-white p-6 text-center">
           <p class="text-xs text-zinc-400">{{ settled ? '对账结果' : '当前状态' }}</p>
-          <p
-            class="mt-2 text-2xl font-semibold"
-            :class="failed ? 'text-red-600' : 'text-zinc-900'"
-          >
-            {{ settled ? verdictText : '进行中' }}
+          <p class="mt-2 text-2xl font-semibold" :class="stateClass">
+            {{ settled ? verdictText : stateLabel(data.submissionState) }}
+          </p>
+          <p v-if="data.deadline" class="mt-2 text-xs text-zinc-400">
+            提交截止 {{ data.deadline }}
           </p>
 
           <p v-if="failed && data.over > 0" class="mt-3 text-sm text-zinc-500">
             超出可花额度 <span class="font-medium text-red-600">¥{{ yuan(data.over) }}</span>
+          </p>
+          <p
+            v-if="!settled && supervisorHint(data.submissionState)"
+            class="mt-3 text-sm text-zinc-500"
+          >
+            {{ supervisorHint(data.submissionState) }}
           </p>
 
           <p class="mt-3 text-sm leading-relaxed text-zinc-500">

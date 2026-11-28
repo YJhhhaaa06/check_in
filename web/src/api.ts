@@ -15,6 +15,10 @@ export interface Contract {
   initialQuota: number
   dailyUnlock: number
   status: string
+  strict: boolean
+  deadline: string
+  extensionUsed: boolean
+  submissionState: string
   checkinDays: number
   elapsed: number
   unlocked: number
@@ -75,6 +79,8 @@ export interface SupervisedItem {
   periodDays: number
   ownerAccount: string
   ownerName: string
+  submissionState: string
+  deadline: string
 }
 
 export interface NotificationItem {
@@ -163,11 +169,27 @@ export const api = {
     monthlyBudget: number
     periodDays: number
     startDate: string
+    strict: boolean
   }) =>
     request<Contract>('/api/contracts', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  updateContract: (id: number, payload: { title: string; monthlyBudget: number }) =>
+    request<Contract>(`/api/contracts/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  setStrict: (id: number, enabled: boolean) =>
+    request<Contract>(`/api/contracts/${id}/strict`, {
+      method: 'POST',
+      body: JSON.stringify({ enabled }),
+    }),
+
+  useExtension: (id: number) =>
+    request<Contract>(`/api/contracts/${id}/extension`, { method: 'POST' }),
 
   checkin: (id: number) =>
     request<Contract>(`/api/contracts/${id}/checkin`, { method: 'POST' }),
@@ -197,6 +219,9 @@ export interface SharedView {
   unlocked: number
   cap: number
   status: string
+  strict: boolean
+  deadline: string
+  submissionState: string
   verdict: string
   totalSpent: number
   over: number

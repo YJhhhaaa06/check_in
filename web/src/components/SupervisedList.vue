@@ -1,19 +1,13 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { api, type SupervisedItem } from '../api'
+import { stateLabel, stateTone } from '../lib/state'
 
 const emit = defineEmits<{ open: [number] }>()
 
 const items = ref<SupervisedItem[]>([])
 const loading = ref(true)
 const error = ref('')
-
-function statusText(status: string) {
-  if (status === 'active') return '进行中'
-  if (status === 'settled') return '已结算'
-  if (status === 'abandoned') return '已放弃'
-  return status
-}
 
 onMounted(async () => {
   try {
@@ -58,12 +52,16 @@ onMounted(async () => {
               由 {{ item.ownerName || item.ownerAccount }} 分享
             </p>
           </div>
-          <span class="shrink-0 rounded-full bg-zinc-100 px-2 py-0.5 text-xs text-zinc-500">
-            {{ statusText(item.status) }}
+          <span
+            class="shrink-0 rounded-full bg-zinc-100 px-2 py-0.5 text-xs"
+            :class="stateTone(item.submissionState)"
+          >
+            {{ stateLabel(item.submissionState) }}
           </span>
         </div>
         <p class="mt-3 text-xs text-zinc-400">
           {{ item.startDate }} 起，共 {{ item.periodDays }} 天
+          <span v-if="item.submissionState !== 'active'"> · 截止 {{ item.deadline }}</span>
         </p>
       </button>
     </div>
