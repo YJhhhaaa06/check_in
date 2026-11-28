@@ -4,6 +4,7 @@ import { api, type Contract, type Me } from './api'
 import AuthModal from './components/AuthModal.vue'
 import ContractForm from './components/ContractForm.vue'
 import ContractDetail from './components/ContractDetail.vue'
+import FriendsView from './components/FriendsView.vue'
 import SuperviseView from './components/SuperviseView.vue'
 
 // 没有路由库：/s/{token} 是监督者的只读页，其余都进主流程
@@ -14,6 +15,7 @@ const contracts = ref<Contract[]>([])
 const current = ref<Contract | null>(null)
 const me = ref<Me | null>(null)
 const authMode = ref<'login' | 'register' | 'password' | null>(null)
+const tab = ref<'main' | 'friends'>('main')
 const loading = ref(true)
 const error = ref('')
 
@@ -45,6 +47,7 @@ function onUpdated(c: Contract) {
 function onAuthDone(user: Me) {
   me.value = user
   authMode.value = null
+  tab.value = 'main'
   void load()
 }
 
@@ -52,6 +55,7 @@ async function logout() {
   error.value = ''
   try {
     await api.logout()
+    tab.value = 'main'
     await load()
   } catch (e) {
     error.value = (e as Error).message
@@ -122,13 +126,35 @@ onMounted(() => {
         </button>
       </div>
 
-      <p v-if="loading" class="text-sm text-zinc-500">加载中…</p>
-      <p v-else-if="error" class="text-sm text-red-600">{{ error }}</p>
+      <nav v-if="me?.authenticated" class="mb-6 flex gap-2 rounded-xl bg-zinc-100 p-1 text-sm">
+        <button
+          type="button"
+          class="flex-1 rounded-lg py-2 font-medium transition"
+          :class="tab === 'main' ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-500'"
+          @click="tab = 'main'"
+        >
+          我的合约
+        </button>
+        <button
+          type="button"
+          class="flex-1 rounded-lg py-2 font-medium transition"
+          :class="tab === 'friends' ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-500'"
+          @click="tab = 'friends'"
+        >
+          好友
+        </button>
+      </nav>
 
-      <template v-else>
-        <ContractDetail v-if="current" :contract="current" @updated="onUpdated" />
-        <ContractForm v-else @created="onCreated" />
+      <template v-if="tab === 'main'">
+        <p v-if="loading" class="text-sm text-zinc-500">加载中…</p>
+        <p v-else-if="error" class="text-sm text-red-600">{{ error }}</p>
+
+        <template v-else>
+          <ContractDetail v-if="current" :contract="current" @updated="onUpdated" />
+          <ContractForm v-else @created="onCreated" />
+        </template>
       </template>
+      <FriendsView v-else-if="tab === 'friends'" />
     </div>
 
     <AuthModal

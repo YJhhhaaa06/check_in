@@ -43,6 +43,23 @@ export interface Me {
   name: string
 }
 
+export interface Friend {
+  id: number
+  account: string
+  name: string
+}
+
+export interface FriendRequest {
+  id: number
+  user: Friend
+  createdAt: string
+}
+
+export interface FriendRequests {
+  incoming: FriendRequest[]
+  outgoing: FriendRequest[]
+}
+
 export const api = {
   me: () => request<Me>('/api/auth/me'),
 
@@ -65,6 +82,25 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ currentPassword, newPassword }),
     }),
+
+  listFriends: () => request<Friend[]>('/api/friends'),
+
+  listFriendRequests: () => request<FriendRequests>('/api/friends/requests'),
+
+  sendFriendRequest: (account: string) =>
+    request<FriendRequest>('/api/friends/requests', {
+      method: 'POST',
+      body: JSON.stringify({ account }),
+    }),
+
+  acceptFriendRequest: (id: number) =>
+    request<Friend>(`/api/friends/requests/${id}/accept`, { method: 'POST' }),
+
+  declineFriendRequest: (id: number) =>
+    request<{ ok: boolean }>(`/api/friends/requests/${id}/decline`, { method: 'POST' }),
+
+  removeFriend: (id: number) =>
+    request<{ ok: boolean }>(`/api/friends/${id}`, { method: 'DELETE' }),
 
   listContracts: () => request<Contract[]>('/api/contracts'),
 
