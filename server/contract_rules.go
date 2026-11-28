@@ -221,6 +221,10 @@ func handleUpdateGoal(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "目标已结束")
 		return
 	}
+	if todayV != nil && futureV == nil && !todayV.To.IsZero() && !todayV.To.After(today) {
+		writeError(w, http.StatusNotFound, "目标已删除，明天起不再要求")
+		return
+	}
 	base := todayV
 	if base == nil {
 		base = futureV

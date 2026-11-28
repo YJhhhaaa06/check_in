@@ -145,7 +145,14 @@ function cellClass(d: DayCell) {
             >
               <div class="flex items-center justify-between gap-3">
                 <span class="min-w-0 truncate text-sm text-zinc-800">{{ g.name }}</span>
-                <span class="shrink-0 text-xs text-zinc-400">每天 ¥{{ yuan(g.dailyQuota) }}</span>
+                <span class="shrink-0 text-xs text-zinc-400">
+                  <template v-if="!g.activeToday">¥{{ yuan(g.pendingQuota ?? 0) }} · 明天起</template>
+                  <template v-else-if="g.pendingFrom">
+                    ¥{{ yuan(g.dailyQuota) }} → ¥{{ yuan(g.pendingQuota ?? 0) }}
+                  </template>
+                  <template v-else-if="g.endsToday">明天起不再要求</template>
+                  <template v-else>每天 ¥{{ yuan(g.dailyQuota) }}</template>
+                </span>
               </div>
               <p v-if="g.pastDays > 0" class="mt-1 text-xs text-zinc-400">
                 已完成 {{ g.doneDays }}/{{ g.pastDays }} 天

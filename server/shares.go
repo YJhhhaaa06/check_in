@@ -80,7 +80,7 @@ type sharedView struct {
 	Possible        int64       `json:"possible"`   // 分
 	TodayEarned     int64       `json:"todayEarned"`
 	TodayPossible   int64       `json:"todayPossible"`
-	Goals           []goalToday `json:"goals"`
+	Goals           []goalView  `json:"goals"`
 	Status          string      `json:"status"`
 	Verdict         string      `json:"verdict"`
 	TotalSpent      int64       `json:"totalSpent"` // 分

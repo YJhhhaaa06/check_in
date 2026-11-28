@@ -21,6 +21,21 @@ const titleChanged = computed(() => title.value.trim() !== props.contract.title)
 const canAdd = computed(
   () => !!newName.value.trim() && cents(newQuota.value) > 0 && props.contract.goals.length < 12,
 )
+const todayTotal = computed(() =>
+  props.contract.goals.filter((g) => g.activeToday).reduce((s, g) => s + g.dailyQuota, 0),
+)
+
+// 编辑时以「明天起生效」的额度为起点，否则用户会看到改完又跳回旧值
+function effectiveQuota(g: Goal) {
+  return g.pendingFrom && g.pendingQuota ? g.pendingQuota : g.dailyQuota
+}
+
+function quotaLabel(g: Goal) {
+  if (!g.activeToday) return `¥${yuan(g.pendingQuota ?? 0)} / 天 · 明天起生效`
+  if (g.pendingFrom) return `每天 ¥${yuan(g.dailyQuota)} · 明天起 ¥${yuan(g.pendingQuota ?? 0)}`
+  if (g.endsToday) return `每天 ¥${yuan(g.dailyQuota)} · 明天起不再要求`
+  return `每天 ¥${yuan(g.dailyQuota)}`
+}
 
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Escape') emit('close')
@@ -58,7 +73,7 @@ async function saveTitle() {
 function startEdit(g: Goal) {
   editingKey.value = g.key
   editName.value = g.name
-  editQuota.value = Number((g.dailyQuota / 100).toFixed(2))
+  editQuota.value = Number((effectiveQuota(g) / 100).toFixed(2))
 }
 
 async function saveGoal(g: Goal) {
@@ -147,10 +162,7 @@ async function addGoal() {
         <div>
           <div class="mb-2 flex items-baseline justify-between">
             <span class="text-sm font-medium text-zinc-700">目标</span>
-            <span class="text-xs text-zinc-400">
-              每天合计
-              ¥{{ yuan(contract.goals.reduce((s, g) => s + g.dailyQuota, 0)) }}
-            </span>
+            <span class="text-xs text-zinc-400">每天合计 ¥{{ yuan(todayTotal) }}</span>
           </div>
 
           <div class="space-y-2">
@@ -196,9 +208,14 @@ async function addGoal() {
                 <div class="flex items-center justify-between gap-3">
                   <div class="min-w-0">
                     <p class="truncate text-sm text-zinc-800">{{ g.name }}</p>
-                    <p class="mt-0.5 text-xs text-zinc-400">每天 ¥{{ yuan(g.dailyQuota) }}</p>
+                    <p
+                      class="mt-0.5 text-xs"
+                      :class="g.endsToday ? 'text-amber-600' : 'text-zinc-400'"
+                    >
+                      {{ quotaLabel(g) }}
+                    </p>
                   </div>
-                  <div class="flex shrink-0 items-center gap-2">
+                  <div v-if="!g.endsToday" class="flex shrink-0 items-center gap-2">
                     <button
                       type="button"
                       class="text-xs text-zinc-500 underline underline-offset-2"

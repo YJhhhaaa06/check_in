@@ -43,13 +43,13 @@ const pct = computed(() =>
     : 0,
 )
 
-const unchecked = computed(() => props.contract.goals.filter((g) => !g.checkedToday))
+const activeGoals = computed(() => props.contract.goals.filter((g) => g.activeToday))
+const pendingGoals = computed(() => props.contract.goals.filter((g) => !!g.pendingFrom))
+const unchecked = computed(() => activeGoals.value.filter((g) => !g.checkedToday))
 const allChecked = computed(
-  () => props.contract.goals.length > 0 && unchecked.value.length === 0,
+  () => activeGoals.value.length > 0 && unchecked.value.length === 0,
 )
-const dailyQuota = computed(() =>
-  props.contract.goals.reduce((s, g) => s + g.dailyQuota, 0),
-)
+const dailyQuota = computed(() => activeGoals.value.reduce((s, g) => s + g.dailyQuota, 0))
 
 async function invite() {
   error.value = ''
@@ -233,7 +233,7 @@ async function toggleStrict() {
       </div>
       <div class="space-y-2">
         <button
-          v-for="g in contract.goals"
+          v-for="g in activeGoals"
           :key="g.key"
           type="button"
           class="flex w-full items-center gap-3 rounded-xl bg-white px-4 py-3 text-left transition disabled:opacity-60"
@@ -259,10 +259,33 @@ async function toggleStrict() {
               </template>
             </span>
           </span>
+          <span v-if="g.endsToday" class="shrink-0 text-[11px] text-amber-600">
+            明天起不再要求
+          </span>
         </button>
       </div>
+
+      <div v-if="pendingGoals.length" class="mt-3 rounded-xl bg-white px-4 py-3">
+        <p class="text-xs font-medium text-zinc-500">明天起生效</p>
+        <ul class="mt-2 space-y-1">
+          <li
+            v-for="g in pendingGoals"
+            :key="'p-' + g.key"
+            class="flex items-center justify-between gap-3 text-xs text-zinc-500"
+          >
+            <span class="min-w-0 truncate">{{ g.name }}</span>
+            <span class="shrink-0 tabular-nums">
+              <template v-if="!g.activeToday">新增 ¥{{ yuan(g.pendingQuota ?? 0) }} / 天</template>
+              <template v-else>
+                ¥{{ yuan(g.dailyQuota) }} → ¥{{ yuan(g.pendingQuota ?? 0) }} / 天
+              </template>
+            </span>
+          </li>
+        </ul>
+      </div>
+
       <button
-        v-if="isRunning && !allChecked && contract.goals.length"
+        v-if="isRunning && !allChecked && activeGoals.length"
         type="button"
         :disabled="submitting"
         class="mt-3 w-full rounded-xl bg-zinc-900 py-3.5 text-base font-medium text-white transition disabled:opacity-30"

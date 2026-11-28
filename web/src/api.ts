@@ -2,9 +2,13 @@ export interface Goal {
   key: string
   name: string
   dailyQuota: number
+  activeToday: boolean
   checkedToday: boolean
   doneDays: number
   pastDays: number
+  pendingFrom?: string
+  pendingQuota?: number
+  endsToday: boolean
 }
 
 export interface DayCell {

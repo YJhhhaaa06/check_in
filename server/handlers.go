@@ -44,32 +44,105 @@ type contractRow struct {
 	SubmissionState string `json:"submissionState"`
 }
 
-type goalToday struct {
+// goalView 是目标在「今天」和「明天」两个时点的状态。
+// 次日生效的改动必须能被看见，否则用户既看不到新增目标，也无法再修改它。
+type goalView struct {
 	Key          string `json:"key"`
 	Name         string `json:"name"`
-	DailyQuota   int64  `json:"dailyQuota"` // 分
-	CheckedToday bool   `json:"checkedToday"`
+	DailyQuota   int64  `json:"dailyQuota"`   // 今天生效的额度；今天未生效则为 0
+	ActiveToday  bool   `json:"activeToday"`  // 今天是否要求完成
+	CheckedToday bool   `json:"checkedToday"` // 今天是否已勾选
 	DoneDays     int    `json:"doneDays"`
 	PastDays     int    `json:"pastDays"`
+	PendingFrom  string `json:"pendingFrom,omitempty"`  // 明天起生效的日期
+	PendingQuota int64  `json:"pendingQuota,omitempty"` // 明天起生效的额度
+	EndsToday    bool   `json:"endsToday"`              // 今天仍需完成，明天起不再要求
 }
 
 type contractView struct {
 	contractRow
-	TotalQuota     int64       `json:"totalQuota"`  // B，分
-	DailyUnlock    int64       `json:"dailyUnlock"` // 今天的每日解锁，分
-	Unlocked       int64       `json:"unlocked"`    // 分
-	Cap            int64       `json:"cap"`         // 分，等于 TotalQuota
-	Lost           int64       `json:"lost"`        // 分
-	Earned         int64       `json:"earned"`      // 分，已过完整天数赚到
-	Possible       int64       `json:"possible"`    // 分，同期应赚到
-	CompletionRate int         `json:"completionRate"`
-	FullDays       int         `json:"fullDays"`
-	Elapsed        int         `json:"elapsed"`
-	FinishedDays   int         `json:"finishedDays"`
-	TodayEarned    int64       `json:"todayEarned"`
-	TodayPossible  int64       `json:"todayPossible"`
-	Goals          []goalToday `json:"goals"`
-	Calendar       []dayCell   `json:"calendar"`
+	TotalQuota     int64      `json:"totalQuota"`  // B，分
+	DailyUnlock    int64      `json:"dailyUnlock"` // 今天的每日解锁，分
+	Unlocked       int64      `json:"unlocked"`    // 分
+	Cap            int64      `json:"cap"`         // 分，等于 TotalQuota
+	Lost           int64      `json:"lost"`        // 分
+	Earned         int64      `json:"earned"`      // 分，已过完整天数赚到
+	Possible       int64      `json:"possible"`    // 分，同期应赚到
+	CompletionRate int        `json:"completionRate"`
+	FullDays       int        `json:"fullDays"`
+	Elapsed        int        `json:"elapsed"`
+	FinishedDays   int        `json:"finishedDays"`
+	TodayEarned    int64      `json:"todayEarned"`
+	TodayPossible  int64      `json:"todayPossible"`
+	Goals          []goalView `json:"goals"`
+	Calendar       []dayCell  `json:"calendar"`
+}
+
+// buildGoalViews 汇总每个目标今天与明天的状态。按 goal_key 去重，只展示今天或明天仍生效的目标。
+func buildGoalViews(goals []goalVersion, checkins map[string]dayCheckins,
+	st contractStats, ref, endDate, today time.Time) []goalView {
+
+	next := ref.AddDate(0, 0, 1)
+	nextValid := !next.After(endDate)
+	todayKey := today.Format("2006-01-02")
+
+	type agg struct {
+		last  *goalVersion
+		today *goalVersion
+		next  *goalVersion
+	}
+	order := make([]string, 0, len(goals))
+	byKey := make(map[string]*agg, len(goals))
+	for i := range goals {
+		g := &goals[i]
+		a := byKey[g.Key]
+		if a == nil {
+			a = &agg{}
+			byKey[g.Key] = a
+			order = append(order, g.Key)
+		}
+		a.last = g
+		if g.covers(ref) {
+			a.today = g
+		}
+		if nextValid && g.covers(next) {
+			a.next = g
+		}
+	}
+
+	list := make([]goalView, 0, len(order))
+	for _, key := range order {
+		a := byKey[key]
+		if a.today == nil && a.next == nil {
+			continue // 已经结束的目标不再展示
+		}
+		v := goalView{
+			Key:      key,
+			Name:     a.last.Name,
+			DoneDays: st.GoalDone[key],
+			PastDays: st.GoalPast[key],
+		}
+		if a.today != nil {
+			v.ActiveToday = true
+			v.DailyQuota = a.today.Quota
+			v.CheckedToday = checkins[todayKey][key] > 0
+		}
+		switch {
+		case a.today == nil:
+			// 新增的目标，明天起生效
+			v.PendingFrom = next.Format("2006-01-02")
+			v.PendingQuota = a.next.Quota
+		case a.next == nil && nextValid:
+			// 明天不再生效：今天仍要完成
+			v.EndsToday = true
+		case a.next != nil && a.next.ID != a.today.ID:
+			// 明天换了一条版本：额度变了
+			v.PendingFrom = next.Format("2006-01-02")
+			v.PendingQuota = a.next.Quota
+		}
+		list = append(list, v)
+	}
+	return list
 }
 
 func loadContractView(userID, contractID int64) (*contractView, error) {
@@ -117,19 +190,7 @@ func loadContractView(userID, contractID int64) (*contractView, error) {
 	if ref.After(endDate) {
 		ref = endDate
 	}
-	todayKey := today.Format("2006-01-02")
-	nowGoals := goalsOn(goals, ref)
-	list := make([]goalToday, 0, len(nowGoals))
-	for _, g := range nowGoals {
-		list = append(list, goalToday{
-			Key:          g.Key,
-			Name:         g.Name,
-			DailyQuota:   g.Quota,
-			CheckedToday: checkins[todayKey][g.Key] > 0,
-			DoneDays:     st.GoalDone[g.Key],
-			PastDays:     st.GoalPast[g.Key],
-		})
-	}
+	list := buildGoalViews(goals, checkins, st, ref, endDate, today)
 
 	return &contractView{
 		contractRow:    c,
