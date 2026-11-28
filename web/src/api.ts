@@ -77,6 +77,20 @@ export interface SupervisedItem {
   ownerName: string
 }
 
+export interface NotificationItem {
+  id: number
+  type: string
+  body: string
+  contractId?: number
+  createdAt: number
+  read: boolean
+}
+
+export interface Notifications {
+  items: NotificationItem[]
+  unreadCount: number
+}
+
 export const api = {
   me: () => request<Me>('/api/auth/me'),
 
@@ -136,6 +150,11 @@ export const api = {
   listSupervised: () => request<SupervisedItem[]>('/api/supervised'),
 
   getSupervised: (id: number) => request<SharedView>(`/api/supervised/${id}`),
+
+  listNotifications: () => request<Notifications>('/api/notifications'),
+
+  markNotificationsRead: () =>
+    request<{ ok: boolean }>('/api/notifications/read', { method: 'POST' }),
 
   listContracts: () => request<Contract[]>('/api/contracts'),
 

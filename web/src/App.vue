@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { api, type Contract, type Me } from './api'
+import { api, type Contract, type Me, type NotificationItem } from './api'
 import AuthModal from './components/AuthModal.vue'
 import ContractForm from './components/ContractForm.vue'
 import ContractDetail from './components/ContractDetail.vue'
 import FriendsView from './components/FriendsView.vue'
+import NotificationsView from './components/NotificationsView.vue'
 import SupervisedList from './components/SupervisedList.vue'
 import SuperviseView from './components/SuperviseView.vue'
 
@@ -16,10 +17,41 @@ const contracts = ref<Contract[]>([])
 const current = ref<Contract | null>(null)
 const me = ref<Me | null>(null)
 const authMode = ref<'login' | 'register' | 'password' | null>(null)
-const tab = ref<'main' | 'friends' | 'supervised'>('main')
+const tab = ref<'main' | 'friends' | 'supervised' | 'notifications'>('main')
 const supervisedId = ref<number | null>(null)
+const notifications = ref<NotificationItem[]>([])
+const unread = ref(0)
 const loading = ref(true)
 const error = ref('')
+
+async function loadNotifications() {
+  if (!me.value?.authenticated) {
+    notifications.value = []
+    unread.value = 0
+    return
+  }
+  try {
+    const n = await api.listNotifications()
+    notifications.value = n.items
+    unread.value = n.unreadCount
+  } catch {
+    notifications.value = []
+    unread.value = 0
+  }
+}
+
+async function openNotifications() {
+  tab.value = 'notifications'
+  await loadNotifications()
+  if (unread.value > 0) {
+    try {
+      await api.markNotificationsRead()
+      unread.value = 0
+    } catch {
+      // 保留未读数，下次进入再试
+    }
+  }
+}
 
 async function load() {
   loading.value = true
@@ -29,6 +61,7 @@ async function load() {
     me.value = user
     contracts.value = list
     current.value = list[0] ?? null
+    void loadNotifications()
   } catch (e) {
     error.value = (e as Error).message
   } finally {
@@ -161,6 +194,22 @@ onMounted(() => {
         >
           我监督的
         </button>
+        <button
+          type="button"
+          class="flex-1 rounded-lg py-2 font-medium transition"
+          :class="tab === 'notifications' ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-500'"
+          @click="openNotifications"
+        >
+          <span class="inline-flex items-center gap-1">
+            通知
+            <span
+              v-if="unread > 0"
+              class="rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] leading-none text-white"
+            >
+              {{ unread > 99 ? '99+' : unread }}
+            </span>
+          </span>
+        </button>
       </nav>
 
       <template v-if="tab === 'main'">
@@ -179,7 +228,13 @@ onMounted(() => {
         </template>
       </template>
       <FriendsView v-else-if="tab === 'friends'" />
-      <SupervisedList v-else @open="(id) => (supervisedId = id)" />
+      <SupervisedList v-else-if="tab === 'supervised'" @open="(id) => (supervisedId = id)" />
+      <NotificationsView
+        v-else
+        :items="notifications"
+        @open-friends="tab = 'friends'"
+        @open-contract="(id) => (supervisedId = id)"
+      />
     </div>
 
     <AuthModal
