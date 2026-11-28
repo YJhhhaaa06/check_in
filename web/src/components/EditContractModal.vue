@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { api, type Contract } from '../api'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { api, type BudgetInfo, type Contract } from '../api'
+import { yuan } from '../lib/money'
 
-const props = defineProps<{ contract: Contract }>()
+const props = defineProps<{ contract: Contract; budgetInfo: BudgetInfo | null }>()
 const emit = defineEmits<{ close: []; updated: [Contract] }>()
 
 const title = ref(props.contract.title)
@@ -10,6 +11,11 @@ const budget = ref<number | string>(Number((props.contract.monthlyBudget / 100).
 const error = ref('')
 const submitting = ref(false)
 const titleInput = ref<HTMLInputElement | null>(null)
+
+const available = computed(
+  () => (props.budgetInfo?.remaining ?? 0) + props.contract.monthlyBudget,
+)
+const overBudget = computed(() => Math.round(Number(budget.value) * 100) > available.value)
 
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Escape') emit('close')
@@ -29,6 +35,10 @@ onBeforeUnmount(() => {
 async function submit() {
   if (submitting.value) return
   error.value = ''
+  if (overBudget.value) {
+    error.value = '超出可用预算'
+    return
+  }
   submitting.value = true
   try {
     const c = await api.updateContract(props.contract.id, {
@@ -93,6 +103,11 @@ async function submit() {
           />
         </div>
 
+        <p v-if="budgetInfo" class="text-xs text-zinc-400">
+          最多可分配到 ¥{{ yuan(available) }}（含当前合约的预算）
+        </p>
+        <p v-if="overBudget" class="text-sm text-red-600">超出可用预算</p>
+
         <p class="rounded-lg bg-zinc-50 px-3 py-2 text-xs leading-relaxed text-zinc-500">
           修改预算会按新预算重算额度，历史打卡记录保留。
           <span v-if="contract.strict">严格模式下，本次修改会通知监督者。</span>
@@ -101,7 +116,7 @@ async function submit() {
 
         <button
           type="submit"
-          :disabled="submitting || !title.trim()"
+          :disabled="submitting || !title.trim() || overBudget"
           class="w-full rounded-xl bg-zinc-900 py-3.5 text-base font-medium text-white transition disabled:opacity-30"
         >
           {{ submitting ? '保存中…' : '保存' }}

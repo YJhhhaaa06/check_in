@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { api, type Contract } from '../api'
+import { api, type BudgetInfo, type Contract } from '../api'
 import { yuan } from '../lib/money'
 
-const emit = defineEmits<{ created: [Contract] }>()
+const props = defineProps<{ budgetInfo: BudgetInfo | null }>()
+const emit = defineEmits<{ created: [Contract]; needBudget: [] }>()
 
 // 不能用 toISOString：那是 UTC，北京时间凌晨会变成前一天
 function todayLocal(): string {
@@ -31,9 +32,29 @@ const preview = computed(() => {
   return { initial, daily }
 })
 
+const hasBudget = computed(
+  () => !!props.budgetInfo && props.budgetInfo.monthlyBudget > 0,
+)
+const allocationCents = computed(() => Math.round(Number(budget.value) * 100) || 0)
+const overBudget = computed(
+  () =>
+    !!props.budgetInfo &&
+    props.budgetInfo.monthlyBudget > 0 &&
+    allocationCents.value > props.budgetInfo.remaining,
+)
+
 async function submit() {
   if (submitting.value) return
   error.value = ''
+  if (!hasBudget.value) {
+    error.value = '请先设置月度总预算'
+    emit('needBudget')
+    return
+  }
+  if (overBudget.value) {
+    error.value = '超出剩余预算'
+    return
+  }
   submitting.value = true
   try {
     const c = await api.createContract({
@@ -107,6 +128,23 @@ async function submit() {
       </span>
     </label>
 
+    <p v-if="!hasBudget" class="text-xs leading-relaxed text-amber-600">
+      先设置月度总预算，才能创建合约。
+      <button
+        type="button"
+        class="font-medium underline underline-offset-2"
+        @click="emit('needBudget')"
+      >
+        去设置
+      </button>
+    </p>
+    <p v-else class="text-xs leading-relaxed text-zinc-500">
+      月度总预算 ¥{{ yuan(budgetInfo?.monthlyBudget ?? 0) }}，已分配
+      ¥{{ yuan(budgetInfo?.allocated ?? 0) }}，剩余
+      ¥{{ yuan(budgetInfo?.remaining ?? 0) }}
+      <span v-if="overBudget" class="font-medium text-red-600">（超出剩余预算）</span>
+    </p>
+
     <div v-if="preview" class="rounded-xl bg-zinc-100 px-4 py-3 text-sm text-zinc-600">
       <div class="flex items-center justify-between">
         <span>开局可用</span>
@@ -122,7 +160,7 @@ async function submit() {
 
     <button
       type="submit"
-      :disabled="submitting || !title.trim()"
+      :disabled="submitting || !title.trim() || !hasBudget || overBudget"
       class="w-full rounded-xl bg-zinc-900 py-3.5 text-base font-medium text-white transition disabled:opacity-30"
     >
       {{ submitting ? '创建中…' : '开始这个合约' }}

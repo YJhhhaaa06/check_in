@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { api, type Contract, type Me, type NotificationItem } from './api'
+import { api, type BudgetInfo, type Contract, type Me, type NotificationItem } from './api'
 import AuthModal from './components/AuthModal.vue'
+import BudgetCard from './components/BudgetCard.vue'
+import BudgetModal from './components/BudgetModal.vue'
 import ContractForm from './components/ContractForm.vue'
 import ContractDetail from './components/ContractDetail.vue'
 import FriendInviteView from './components/FriendInviteView.vue'
@@ -19,13 +21,24 @@ const inviteToken = ref<string | null>(inviteMatch ? inviteMatch[1] : null)
 const contracts = ref<Contract[]>([])
 const current = ref<Contract | null>(null)
 const me = ref<Me | null>(null)
+const budget = ref<BudgetInfo | null>(null)
 const authMode = ref<'login' | 'register' | 'password' | null>(null)
 const tab = ref<'main' | 'friends' | 'supervised' | 'notifications'>('main')
 const supervisedId = ref<number | null>(null)
 const notifications = ref<NotificationItem[]>([])
 const unread = ref(0)
+const showBudget = ref(false)
+const creating = ref(false)
 const loading = ref(true)
 const error = ref('')
+
+async function loadBudget() {
+  try {
+    budget.value = await api.getBudget()
+  } catch {
+    // 保留旧值；首次失败时预算卡会提示设置
+  }
+}
 
 async function loadNotifications() {
   if (!me.value?.authenticated) {
@@ -64,6 +77,7 @@ async function load() {
     me.value = user
     contracts.value = list
     current.value = list[0] ?? null
+    await loadBudget()
     void loadNotifications()
   } catch (e) {
     error.value = (e as Error).message
@@ -75,11 +89,19 @@ async function load() {
 function onCreated(c: Contract) {
   contracts.value = [c, ...contracts.value]
   current.value = c
+  creating.value = false
+  void loadBudget()
 }
 
 function onUpdated(c: Contract) {
   current.value = c
   contracts.value = contracts.value.map((x) => (x.id === c.id ? c : x))
+  void loadBudget()
+}
+
+function onBudgetSaved(b: BudgetInfo) {
+  budget.value = b
+  showBudget.value = false
 }
 
 function openContract(id: number) {
@@ -97,6 +119,8 @@ function onAuthDone(user: Me) {
   authMode.value = null
   tab.value = 'main'
   supervisedId.value = null
+  creating.value = false
+  showBudget.value = false
   void load()
 }
 
@@ -106,6 +130,8 @@ async function logout() {
     await api.logout()
     tab.value = 'main'
     supervisedId.value = null
+    creating.value = false
+    showBudget.value = false
     await load()
   } catch (e) {
     error.value = (e as Error).message
@@ -230,16 +256,57 @@ onMounted(() => {
         <p v-if="loading" class="text-sm text-zinc-500">加载中…</p>
         <p v-else-if="error" class="text-sm text-red-600">{{ error }}</p>
 
-        <template v-else>
+        <div v-else class="space-y-5">
+          <BudgetCard :budget="budget" @edit="showBudget = true" />
+
+          <div v-if="contracts.length" class="flex items-center gap-2 overflow-x-auto pb-1">
+            <button
+              v-for="c in contracts"
+              :key="c.id"
+              type="button"
+              class="shrink-0 rounded-full px-3 py-1.5 text-xs font-medium transition"
+              :class="
+                current?.id === c.id
+                  ? 'bg-zinc-900 text-white'
+                  : 'border border-zinc-200 bg-white text-zinc-600'
+              "
+              @click="current = c"
+            >
+              <span class="block max-w-[10rem] truncate">{{ c.title }}</span>
+            </button>
+            <button
+              type="button"
+              class="shrink-0 rounded-full border border-dashed border-zinc-300 px-3 py-1.5 text-xs font-medium text-zinc-500"
+              @click="creating = true"
+            >
+              + 新建
+            </button>
+          </div>
+
+          <template v-if="creating || !contracts.length">
+            <ContractForm
+              :budget-info="budget"
+              @created="onCreated"
+              @need-budget="showBudget = true"
+            />
+            <button
+              v-if="contracts.length"
+              type="button"
+              class="w-full text-xs text-zinc-400 underline underline-offset-2"
+              @click="creating = false"
+            >
+              取消
+            </button>
+          </template>
           <ContractDetail
-            v-if="current"
+            v-else-if="current"
             :contract="current"
             :authenticated="!!me?.authenticated"
+            :budget-info="budget"
             @updated="onUpdated"
             @open-friends="tab = 'friends'"
           />
-          <ContractForm v-else @created="onCreated" />
-        </template>
+        </div>
       </template>
       <FriendsView v-else-if="tab === 'friends'" />
       <SupervisedList v-else-if="tab === 'supervised'" @open="(id) => (supervisedId = id)" />
@@ -250,6 +317,13 @@ onMounted(() => {
         @open-contract="openContract"
       />
     </div>
+
+    <BudgetModal
+      v-if="showBudget"
+      :budget="budget"
+      @close="showBudget = false"
+      @saved="onBudgetSaved"
+    />
 
     <AuthModal
       v-if="authMode"

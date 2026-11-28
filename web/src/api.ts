@@ -47,6 +47,12 @@ export interface Me {
   name: string
 }
 
+export interface BudgetInfo {
+  monthlyBudget: number
+  allocated: number
+  remaining: number
+}
+
 export interface Friend {
   id: number
   account: string
@@ -183,6 +189,16 @@ export const api = {
     request<{ ok: boolean }>('/api/notifications/read', { method: 'POST' }),
 
   listContracts: () => request<Contract[]>('/api/contracts'),
+
+  getContract: (id: number) => request<Contract>(`/api/contracts/${id}`),
+
+  getBudget: () => request<BudgetInfo>('/api/budget'),
+
+  setBudget: (monthlyBudget: number) =>
+    request<BudgetInfo>('/api/budget', {
+      method: 'PUT',
+      body: JSON.stringify({ monthlyBudget }),
+    }),
 
   createContract: (payload: {
     title: string

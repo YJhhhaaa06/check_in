@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { api, type Contract, type DayCell, type SettlementResult } from '../api'
+import { api, type BudgetInfo, type Contract, type DayCell, type SettlementResult } from '../api'
 import { yuan } from '../lib/money'
 import { stateHint, stateLabel, stateTone } from '../lib/state'
 import EditContractModal from './EditContractModal.vue'
 import SettlementPanel from './SettlementPanel.vue'
 import SharePanel from './SharePanel.vue'
 
-const props = defineProps<{ contract: Contract; authenticated: boolean }>()
+const props = defineProps<{
+  contract: Contract
+  authenticated: boolean
+  budgetInfo: BudgetInfo | null
+}>()
 const emit = defineEmits<{ updated: [Contract]; openFriends: [] }>()
 
 const submitting = ref(false)
@@ -49,9 +53,15 @@ async function copyShare() {
   }
 }
 
-function onSettled(_r: SettlementResult) {
-  // 结算后合约状态变为 settled，保留页面让用户看到结果卡片
+async function onSettled(_r: SettlementResult) {
+  // 结算后合约状态变为 settled，保留页面让用户看到结果卡片；同时刷新合约与预算
   showSettlement.value = true
+  try {
+    const c = await api.getContract(props.contract.id)
+    emit('updated', c)
+  } catch {
+    // 保留当前视图
+  }
 }
 
 function onEdited(c: Contract) {
@@ -301,6 +311,7 @@ async function toggleStrict() {
   <EditContractModal
     v-if="showEdit"
     :contract="contract"
+    :budget-info="budgetInfo"
     @close="showEdit = false"
     @updated="onEdited"
   />
