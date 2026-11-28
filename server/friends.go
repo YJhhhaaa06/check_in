@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -112,6 +113,10 @@ func handleSendFriendRequest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "发送申请失败")
 		return
 	}
+	createNotification(
+		target.ID, "friend_request", me, 0,
+		fmt.Sprintf("%s 请求加你为好友", currentAuth(r).Account),
+	)
 	writeJSON(w, http.StatusCreated, friendRequestView{
 		ID:        id,
 		User:      target,
@@ -207,6 +212,11 @@ func handleAcceptFriendRequest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "接受申请失败")
 		return
 	}
+
+	createNotification(
+		fromID, "friend_accepted", me, 0,
+		fmt.Sprintf("%s 接受了你的好友申请", currentAuth(r).Account),
+	)
 
 	var u friendUser
 	if err := db.QueryRow(

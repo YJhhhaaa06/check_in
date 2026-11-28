@@ -25,6 +25,8 @@ func main() {
 	mux.Handle("POST /api/friends/requests", requireUser(http.HandlerFunc(handleSendFriendRequest)))
 	mux.Handle("POST /api/friends/requests/{id}/accept", requireUser(http.HandlerFunc(handleAcceptFriendRequest)))
 	mux.Handle("POST /api/friends/requests/{id}/decline", requireUser(http.HandlerFunc(handleDeclineFriendRequest)))
+	mux.Handle("GET /api/notifications", requireUser(http.HandlerFunc(handleListNotifications)))
+	mux.Handle("POST /api/notifications/read", requireUser(http.HandlerFunc(handleMarkNotificationsRead)))
 	mux.Handle("GET /api/contracts", withUser(http.HandlerFunc(handleListContracts)))
 	mux.Handle("POST /api/contracts", withUser(http.HandlerFunc(handleCreateContract)))
 	mux.Handle("GET /api/contracts/{id}", withUser(http.HandlerFunc(handleGetContract)))

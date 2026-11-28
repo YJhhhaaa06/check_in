@@ -372,6 +372,16 @@ func handleSettlement(w http.ResponseWriter, r *http.Request) {
 		over = 0
 	}
 
+	var prevTotal int64
+	var prevVerdict string
+	prevErr := db.QueryRow(
+		"SELECT total_spent, verdict FROM settlements WHERE contract_id = ?", id,
+	).Scan(&prevTotal, &prevVerdict)
+	if prevErr != nil && prevErr != sql.ErrNoRows {
+		writeError(w, http.StatusInternalServerError, "读取结算失败")
+		return
+	}
+
 	if _, err := db.Exec(
 		`INSERT INTO settlements (contract_id, total_spent, unlocked_quota, completion_rate, verdict)
 		 VALUES (?, ?, ?, ?, ?)
@@ -390,6 +400,10 @@ func handleSettlement(w http.ResponseWriter, r *http.Request) {
 	if _, err := db.Exec("UPDATE contracts SET status = 'settled' WHERE id = ?", id); err != nil {
 		writeError(w, http.StatusInternalServerError, "更新合约状态失败")
 		return
+	}
+
+	if prevErr == sql.ErrNoRows || prevTotal != total || prevVerdict != verdict {
+		notifySupervisors(id, currentUser(r), currentAuth(r).Account, view.Title, total, verdict)
 	}
 
 	writeJSON(w, http.StatusOK, settlementResult{

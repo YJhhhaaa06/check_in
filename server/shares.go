@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 )
@@ -249,12 +250,25 @@ func handleShareContract(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "只能分享给好友")
 		return
 	}
-	if _, err := db.Exec(
-		"INSERT IGNORE INTO contract_shares (contract_id, user_id) VALUES (?, ?)",
-		contractID, req.UserID,
-	); err != nil {
+
+	var title string
+	if err := db.QueryRow("SELECT title FROM contracts WHERE id = ?", contractID).Scan(&title); err != nil {
 		writeError(w, http.StatusInternalServerError, "分享失败")
 		return
+	}
+	res, err := db.Exec(
+		"INSERT IGNORE INTO contract_shares (contract_id, user_id) VALUES (?, ?)",
+		contractID, req.UserID,
+	)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "分享失败")
+		return
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		createNotification(
+			req.UserID, "contract_shared", me, contractID,
+			fmt.Sprintf("%s 把「%s」分享给你", currentAuth(r).Account, title),
+		)
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

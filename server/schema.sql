@@ -110,3 +110,18 @@ CREATE TABLE IF NOT EXISTS supervisors (
   UNIQUE KEY uk_token (token),
   KEY idx_contract (contract_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 站内通知
+CREATE TABLE IF NOT EXISTS notifications (
+  id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id     BIGINT UNSIGNED NOT NULL COMMENT '接收者',
+  type        VARCHAR(32)     NOT NULL COMMENT 'friend_request/friend_accepted/contract_shared/contract_settled',
+  actor_id    BIGINT UNSIGNED NOT NULL COMMENT '触发者',
+  contract_id BIGINT UNSIGNED NULL,
+  body        VARCHAR(512)    NOT NULL COMMENT '生成时的文案快照',
+  read_at     DATETIME        NULL,
+  created_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_user_read (user_id, read_at),
+  KEY idx_user_id (user_id, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
