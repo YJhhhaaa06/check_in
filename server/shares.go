@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"time"
 )
 
 type contractShareView struct {
@@ -16,13 +17,15 @@ type contractShareView struct {
 }
 
 type supervisedItem struct {
-	ID           int64  `json:"id"`
-	Title        string `json:"title"`
-	Status       string `json:"status"`
-	StartDate    string `json:"startDate"`
-	PeriodDays   int    `json:"periodDays"`
-	OwnerAccount string `json:"ownerAccount"`
-	OwnerName    string `json:"ownerName"`
+	ID              int64  `json:"id"`
+	Title           string `json:"title"`
+	Status          string `json:"status"`
+	StartDate       string `json:"startDate"`
+	PeriodDays      int    `json:"periodDays"`
+	OwnerAccount    string `json:"ownerAccount"`
+	OwnerName       string `json:"ownerName"`
+	SubmissionState string `json:"submissionState"`
+	Deadline        string `json:"deadline"`
 }
 
 // ---------- 免登录监督链接 ----------
@@ -342,7 +345,7 @@ func handleUnshareContract(w http.ResponseWriter, r *http.Request) {
 // handleListSupervised 返回分享给我的合约。
 func handleListSupervised(w http.ResponseWriter, r *http.Request) {
 	rows, err := db.Query(
-		`SELECT c.id, c.title, c.status, DATE_FORMAT(c.start_date, '%Y-%m-%d'), c.period_days,
+		`SELECT c.id, c.title, c.status, c.start_date, c.period_days, c.extended_due_date,
 		        u.account, u.name
 		   FROM contract_shares cs
 		   JOIN contracts c ON c.id = cs.contract_id
@@ -356,15 +359,27 @@ func handleListSupervised(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rows.Close()
 
+	today := todayDate()
 	out := make([]supervisedItem, 0)
 	for rows.Next() {
 		var v supervisedItem
+		var start time.Time
+		var extended sql.NullTime
 		if err := rows.Scan(
-			&v.ID, &v.Title, &v.Status, &v.StartDate, &v.PeriodDays, &v.OwnerAccount, &v.OwnerName,
+			&v.ID, &v.Title, &v.Status, &start, &v.PeriodDays, &extended,
+			&v.OwnerAccount, &v.OwnerName,
 		); err != nil {
 			writeError(w, http.StatusInternalServerError, "读取监督列表失败")
 			return
 		}
+		endDate := start.AddDate(0, 0, v.PeriodDays-1)
+		dueDate := endDate
+		if extended.Valid {
+			dueDate = extended.Time
+		}
+		v.StartDate = start.Format("2006-01-02")
+		v.Deadline = dueDate.Format("2006-01-02")
+		v.SubmissionState = submissionState(v.Status, endDate, dueDate, today)
 		out = append(out, v)
 	}
 	if err := rows.Err(); err != nil {
