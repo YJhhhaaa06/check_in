@@ -78,12 +78,25 @@ func migrate() error {
 		"ALTER TABLE users ADD COLUMN password_hash VARCHAR(255) NOT NULL DEFAULT '' AFTER account"); err != nil {
 		return err
 	}
+	if err := ensureColumn("users", "monthly_budget",
+		"ALTER TABLE users ADD COLUMN monthly_budget BIGINT NOT NULL DEFAULT 0 AFTER name"); err != nil {
+		return err
+	}
 	if err := ensureColumn("contracts", "strict",
 		"ALTER TABLE contracts ADD COLUMN strict TINYINT(1) NOT NULL DEFAULT 0 AFTER status"); err != nil {
 		return err
 	}
 	if err := ensureColumn("contracts", "extended_due_date",
 		"ALTER TABLE contracts ADD COLUMN extended_due_date DATE NULL AFTER strict"); err != nil {
+		return err
+	}
+	// 老用户没有总预算：用当前活跃合约的预算之和回填，避免升级后无法新建合约。
+	if _, err := db.Exec(
+		`UPDATE users u SET monthly_budget = (
+		   SELECT COALESCE(SUM(c.monthly_budget), 0) FROM contracts c
+		    WHERE c.user_id = u.id AND c.status = 'active'
+		 ) WHERE u.monthly_budget = 0`,
+	); err != nil {
 		return err
 	}
 	return ensureIndex("users", "uk_account",

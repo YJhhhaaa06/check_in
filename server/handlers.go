@@ -176,6 +176,14 @@ func handleCreateContract(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if msg, err := allocationError(currentUser(r), 0, req.MonthlyBudget); err != nil {
+		writeError(w, http.StatusInternalServerError, "读取预算失败")
+		return
+	} else if msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+
 	q := newQuota(req.MonthlyBudget, req.PeriodDays)
 	res, err := db.Exec(
 		`INSERT INTO contracts (user_id, title, monthly_budget, period_days, start_date, initial_quota, daily_unlock, strict)

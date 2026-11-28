@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS users (
   account       VARCHAR(128)    NULL COMMENT '邮箱格式的应用内账号，仅用于登录与好友查找',
   password_hash VARCHAR(255)    NOT NULL DEFAULT '',
   name          VARCHAR(64)     NOT NULL DEFAULT '',
+  monthly_budget BIGINT         NOT NULL DEFAULT 0 COMMENT '用户月度总预算，单位分；0 表示未设置',
   created_at    DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   UNIQUE KEY uk_owner_key (owner_key),

@@ -79,6 +79,13 @@ func handleUpdateContract(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "合约已结束，不能修改规则")
 		return
 	}
+	if msg, err := allocationError(me, cur.MonthlyBudget, req.MonthlyBudget); err != nil {
+		writeError(w, http.StatusInternalServerError, "读取预算失败")
+		return
+	} else if msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
 
 	var changes []string
 	if cur.Title != req.Title {

@@ -20,6 +20,8 @@ func main() {
 	mux.HandleFunc("POST /api/auth/logout", handleLogout)
 	mux.HandleFunc("GET /api/auth/me", handleMe)
 	mux.Handle("POST /api/auth/password", requireUser(http.HandlerFunc(handleChangePassword)))
+	mux.Handle("GET /api/budget", withUser(http.HandlerFunc(handleGetBudget)))
+	mux.Handle("PUT /api/budget", withUser(http.HandlerFunc(handleSetBudget)))
 	mux.Handle("GET /api/friends", requireUser(http.HandlerFunc(handleListFriends)))
 	mux.Handle("DELETE /api/friends/{id}", requireUser(http.HandlerFunc(handleRemoveFriend)))
 	mux.Handle("GET /api/friends/requests", requireUser(http.HandlerFunc(handleListFriendRequests)))
