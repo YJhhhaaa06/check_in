@@ -1,0 +1,71 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { api, type SupervisedItem } from '../api'
+
+const emit = defineEmits<{ open: [number] }>()
+
+const items = ref<SupervisedItem[]>([])
+const loading = ref(true)
+const error = ref('')
+
+function statusText(status: string) {
+  if (status === 'active') return '进行中'
+  if (status === 'settled') return '已结算'
+  if (status === 'abandoned') return '已放弃'
+  return status
+}
+
+onMounted(async () => {
+  try {
+    items.value = await api.listSupervised()
+  } catch (e) {
+    error.value = (e as Error).message
+  } finally {
+    loading.value = false
+  }
+})
+</script>
+
+<template>
+  <section class="space-y-5">
+    <div>
+      <h2 class="text-base font-semibold tracking-tight">我监督的</h2>
+      <p class="mt-1 text-xs leading-relaxed text-zinc-500">
+        好友分享给你的合约。只读，不能打卡或对账。
+      </p>
+    </div>
+
+    <p v-if="loading" class="text-sm text-zinc-500">加载中…</p>
+    <p v-else-if="error" class="text-sm text-red-600">{{ error }}</p>
+    <p
+      v-else-if="!items.length"
+      class="rounded-xl bg-white px-4 py-6 text-center text-sm text-zinc-400"
+    >
+      还没有人把合约分享给你。
+    </p>
+    <div v-else class="space-y-3">
+      <button
+        v-for="item in items"
+        :key="item.id"
+        type="button"
+        class="w-full rounded-xl bg-white px-4 py-4 text-left transition hover:ring-1 hover:ring-zinc-300"
+        @click="emit('open', item.id)"
+      >
+        <div class="flex items-start justify-between gap-3">
+          <div class="min-w-0">
+            <p class="truncate text-sm font-medium">{{ item.title }}</p>
+            <p class="mt-1 truncate text-xs text-zinc-400">
+              由 {{ item.ownerName || item.ownerAccount }} 分享
+            </p>
+          </div>
+          <span class="shrink-0 rounded-full bg-zinc-100 px-2 py-0.5 text-xs text-zinc-500">
+            {{ statusText(item.status) }}
+          </span>
+        </div>
+        <p class="mt-3 text-xs text-zinc-400">
+          {{ item.startDate }} 起，共 {{ item.periodDays }} 天
+        </p>
+      </button>
+    </div>
+  </section>
+</template>

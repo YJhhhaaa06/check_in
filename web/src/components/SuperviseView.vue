@@ -3,7 +3,8 @@ import { computed, onMounted, ref } from 'vue'
 import { api, type DayCell, type SharedView } from '../api'
 import { yuan } from '../lib/money'
 
-const props = defineProps<{ token: string }>()
+const props = defineProps<{ token?: string; contractId?: number; showBack?: boolean }>()
+const emit = defineEmits<{ back: [] }>()
 
 const data = ref<SharedView | null>(null)
 const loading = ref(true)
@@ -11,7 +12,13 @@ const error = ref('')
 
 onMounted(async () => {
   try {
-    data.value = await api.getShared(props.token)
+    if (props.token) {
+      data.value = await api.getShared(props.token)
+    } else if (props.contractId) {
+      data.value = await api.getSupervised(props.contractId)
+    } else {
+      error.value = '缺少监督参数'
+    }
   } catch (e) {
     error.value = (e as Error).message
   } finally {
@@ -49,6 +56,15 @@ function cellClass(d: DayCell) {
 <template>
   <div class="min-h-screen bg-zinc-50 text-zinc-900">
     <div class="mx-auto max-w-md px-5 pb-20 pt-10">
+      <button
+        v-if="showBack"
+        type="button"
+        class="mb-6 text-xs text-zinc-500 underline underline-offset-2 hover:text-zinc-900"
+        @click="emit('back')"
+      >
+        ← 返回我监督的
+      </button>
+
       <p v-if="loading" class="text-sm text-zinc-500">加载中…</p>
       <p v-else-if="error" class="text-sm text-red-600">{{ error }}</p>
 
@@ -56,6 +72,9 @@ function cellClass(d: DayCell) {
         <header class="mb-8">
           <p class="text-xs text-zinc-400">你正在监督</p>
           <h1 class="mt-1 text-lg font-semibold tracking-tight">{{ data.title }}</h1>
+          <p v-if="data.ownerAccount" class="mt-1 text-xs text-zinc-400">
+            由 {{ data.ownerName || data.ownerAccount }} 分享
+          </p>
           <p class="mt-1 text-xs text-zinc-400">
             {{ data.startDate }} 起，共 {{ data.periodDays }} 天
           </p>

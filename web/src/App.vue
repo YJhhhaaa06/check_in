@@ -5,6 +5,7 @@ import AuthModal from './components/AuthModal.vue'
 import ContractForm from './components/ContractForm.vue'
 import ContractDetail from './components/ContractDetail.vue'
 import FriendsView from './components/FriendsView.vue'
+import SupervisedList from './components/SupervisedList.vue'
 import SuperviseView from './components/SuperviseView.vue'
 
 // 没有路由库：/s/{token} 是监督者的只读页，其余都进主流程
@@ -15,7 +16,8 @@ const contracts = ref<Contract[]>([])
 const current = ref<Contract | null>(null)
 const me = ref<Me | null>(null)
 const authMode = ref<'login' | 'register' | 'password' | null>(null)
-const tab = ref<'main' | 'friends'>('main')
+const tab = ref<'main' | 'friends' | 'supervised'>('main')
+const supervisedId = ref<number | null>(null)
 const loading = ref(true)
 const error = ref('')
 
@@ -48,6 +50,7 @@ function onAuthDone(user: Me) {
   me.value = user
   authMode.value = null
   tab.value = 'main'
+  supervisedId.value = null
   void load()
 }
 
@@ -56,6 +59,7 @@ async function logout() {
   try {
     await api.logout()
     tab.value = 'main'
+    supervisedId.value = null
     await load()
   } catch (e) {
     error.value = (e as Error).message
@@ -69,6 +73,12 @@ onMounted(() => {
 
 <template>
   <SuperviseView v-if="shareToken" :token="shareToken" />
+  <SuperviseView
+    v-else-if="supervisedId"
+    :contract-id="supervisedId"
+    show-back
+    @back="supervisedId = null"
+  />
   <div v-else class="min-h-screen bg-zinc-50 text-zinc-900">
     <div class="mx-auto max-w-md px-5 pb-20 pt-10">
       <header class="mb-8">
@@ -143,6 +153,14 @@ onMounted(() => {
         >
           好友
         </button>
+        <button
+          type="button"
+          class="flex-1 rounded-lg py-2 font-medium transition"
+          :class="tab === 'supervised' ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-500'"
+          @click="tab = 'supervised'"
+        >
+          我监督的
+        </button>
       </nav>
 
       <template v-if="tab === 'main'">
@@ -150,11 +168,18 @@ onMounted(() => {
         <p v-else-if="error" class="text-sm text-red-600">{{ error }}</p>
 
         <template v-else>
-          <ContractDetail v-if="current" :contract="current" @updated="onUpdated" />
+          <ContractDetail
+            v-if="current"
+            :contract="current"
+            :authenticated="!!me?.authenticated"
+            @updated="onUpdated"
+            @open-friends="tab = 'friends'"
+          />
           <ContractForm v-else @created="onCreated" />
         </template>
       </template>
       <FriendsView v-else-if="tab === 'friends'" />
+      <SupervisedList v-else @open="(id) => (supervisedId = id)" />
     </div>
 
     <AuthModal

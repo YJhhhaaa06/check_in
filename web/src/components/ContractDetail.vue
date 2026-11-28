@@ -3,9 +3,10 @@ import { computed, ref } from 'vue'
 import { api, type Contract, type DayCell, type SettlementResult } from '../api'
 import { yuan } from '../lib/money'
 import SettlementPanel from './SettlementPanel.vue'
+import SharePanel from './SharePanel.vue'
 
-const props = defineProps<{ contract: Contract }>()
-const emit = defineEmits<{ updated: [Contract] }>()
+const props = defineProps<{ contract: Contract; authenticated: boolean }>()
+const emit = defineEmits<{ updated: [Contract]; openFriends: [] }>()
 
 const submitting = ref(false)
 const error = ref('')
@@ -161,13 +162,19 @@ async function checkin() {
       月末对账
     </button>
 
+    <SharePanel
+      v-if="authenticated"
+      :contract-id="contract.id"
+      @open-friends="emit('openFriends')"
+    />
+
     <div v-if="!shareUrl">
       <button class="w-full text-xs text-zinc-400 underline" @click="invite">
-        邀请一个监督者
+        生成免登录只读链接
       </button>
     </div>
     <div v-else class="rounded-xl bg-white px-4 py-4">
-      <p class="text-xs text-zinc-500">把这个链接发给愿意监督你的人</p>
+      <p class="text-xs text-zinc-500">免登录只读链接，发给愿意监督你的人</p>
       <p class="mt-2 break-all text-xs text-zinc-700">{{ shareUrl }}</p>
       <button class="mt-3 text-xs font-medium text-zinc-900 underline" @click="copyShare">
         {{ shareCopied ? '已复制' : '复制链接' }}

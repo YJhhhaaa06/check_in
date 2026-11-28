@@ -60,6 +60,23 @@ export interface FriendRequests {
   outgoing: FriendRequest[]
 }
 
+export interface ContractShare {
+  id: number
+  account: string
+  name: string
+  shared: boolean
+}
+
+export interface SupervisedItem {
+  id: number
+  title: string
+  status: string
+  startDate: string
+  periodDays: number
+  ownerAccount: string
+  ownerName: string
+}
+
 export const api = {
   me: () => request<Me>('/api/auth/me'),
 
@@ -101,6 +118,24 @@ export const api = {
 
   removeFriend: (id: number) =>
     request<{ ok: boolean }>(`/api/friends/${id}`, { method: 'DELETE' }),
+
+  listContractShares: (contractId: number) =>
+    request<ContractShare[]>(`/api/contracts/${contractId}/shares`),
+
+  shareContract: (contractId: number, userId: number) =>
+    request<{ ok: boolean }>(`/api/contracts/${contractId}/shares`, {
+      method: 'POST',
+      body: JSON.stringify({ userId }),
+    }),
+
+  unshareContract: (contractId: number, userId: number) =>
+    request<{ ok: boolean }>(`/api/contracts/${contractId}/shares/${userId}`, {
+      method: 'DELETE',
+    }),
+
+  listSupervised: () => request<SupervisedItem[]>('/api/supervised'),
+
+  getSupervised: (id: number) => request<SharedView>(`/api/supervised/${id}`),
 
   listContracts: () => request<Contract[]>('/api/contracts'),
 
@@ -148,6 +183,8 @@ export interface SharedView {
   over: number
   threshold: number
   calendar: DayCell[]
+  ownerAccount?: string
+  ownerName?: string
 }
 
 export type Verdict = 'pass' | 'overspend' | 'low_completion' | 'both'
