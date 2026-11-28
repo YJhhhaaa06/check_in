@@ -185,6 +185,15 @@ func goalKeysOn(goals []goalVersion, d time.Time) []string {
 	return out
 }
 
+// distinctGoalKeys 统计目标数量，包含尚未生效与已经结束的版本。
+func distinctGoalKeys(goals []goalVersion) int {
+	seen := make(map[string]bool, len(goals))
+	for _, g := range goals {
+		seen[g.Key] = true
+	}
+	return len(seen)
+}
+
 // quotaSum 是目标额度在 [from, to] 内发出的总额，不含初始额度。
 func quotaSum(from, to time.Time, goals []goalVersion) int64 {
 	if to.Before(from) {

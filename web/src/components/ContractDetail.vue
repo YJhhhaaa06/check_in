@@ -24,9 +24,10 @@ const shareUrl = ref('')
 const shareCopied = ref(false)
 
 const state = computed(() => props.contract.submissionState)
+const todayCell = computed(() => props.contract.calendar.find((d) => d.isToday))
 const isEditable = computed(() => props.contract.status === 'active')
 const isRunning = computed(
-  () => props.contract.status === 'active' && props.contract.submissionState === 'active',
+  () => props.contract.status === 'active' && !!todayCell.value && !todayCell.value.isFuture,
 )
 const showStateBanner = computed(() =>
   ['due', 'overdue', 'missing', 'defaulted'].includes(state.value),
@@ -225,8 +226,8 @@ async function toggleStrict() {
 
     <div>
       <div class="mb-3 flex items-baseline justify-between">
-        <h2 class="text-sm font-medium text-zinc-700">今天</h2>
-        <span class="text-xs text-zinc-400">
+        <h2 class="text-sm font-medium text-zinc-700">{{ isRunning ? '今天' : '目标' }}</h2>
+        <span v-if="isRunning" class="text-xs text-zinc-400">
           ¥{{ yuan(contract.todayEarned) }} / ¥{{ yuan(contract.todayPossible) }}
         </span>
       </div>

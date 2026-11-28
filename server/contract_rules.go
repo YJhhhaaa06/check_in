@@ -124,7 +124,7 @@ func handleAddGoal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	today := todayDate()
-	if len(goalKeysOn(goals, today)) >= maxGoals {
+	if distinctGoalKeys(goals) >= maxGoals {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("一个合约最多 %d 个目标", maxGoals))
 		return
 	}
