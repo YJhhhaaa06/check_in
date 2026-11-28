@@ -1,6 +1,6 @@
 # 交接文档
 
-> 最后更新 2026-11-28。MVP 六件事、账号、好友与合约分享已完成，接口级与浏览器验证通过。
+> 最后更新 2026-11-28。MVP 六件事、账号、好友、合约分享与站内通知已完成，接口级与浏览器验证通过。
 
 ## 一、当前状态
 
@@ -15,6 +15,7 @@
 | AUTH-1 | 邮箱格式账号、会话登录、游客数据继承 | 完成 |
 | FRIEND-1 | 好友申请、接受 / 拒绝、好友列表、解除 | 完成 |
 | SHARE-1 | 合约分享给好友、我监督的、只读详情 | 完成 |
+| NOTIFY-1 | 站内通知、未读徽标、好友 / 分享 / 对账事件 | 完成 |
 
 ## 二、启动方式
 
@@ -56,7 +57,7 @@ npm run dev
 | --- | --- | --- |
 | 账号形态 | 邮箱格式的登录名，只校验格式与唯一性，不验证真实可达，不发邮件 | 无法证明归属，可能被抢注；忘记密码无法找回 |
 | 登录实现 | HttpOnly session cookie，服务端 `sessions` 表可撤销 | 不用 JWT；以后做小程序 / 原生 App 再补 |
-| 通知通道 | 只做站内通知 + 未读徽标 | 监督者不打开应用就看不到，及时性弱 |
+| 通知通道 | 只做站内通知 + 未读徽标，事件：好友申请 / 接受、被分享、对账结果 | 监督者不打开应用就看不到，及时性弱；不做邮件与真实推送 |
 | 社交模型 | 全局好友 + 合约分享；好友通过账号精确查找，合约由所有者显式分享 | 比「合约级邀请」多一层好友申请 / 列表 / 隐私；邀请链接尚未做 |
 
 账号不发送任何邮件，注册页已提示「忘记密码无法找回」。登录后可改密码，改密码会让其他设备退出。
@@ -126,13 +127,29 @@ npm run dev
 
 当前测试账号（密码均为 `password123`）：`alice1128145406@example.com`、`bob1128145406@example.com`；Alice 的合约「监督测试-1128145406」已分享给 Bob。
 
+### 站内通知（2026-11-28）
+
+| 场景 | 结果 |
+| --- | --- |
+| 好友申请 | 接收者收到 `friend_request`，包含发送者账号 |
+| 接受申请 | 申请者收到 `friend_accepted`，包含接受者账号 |
+| 分享合约 | 被分享者收到 `contract_shared`，包含合约名；重复分享不重复通知 |
+| 对账结果 | 所有监督者收到 `contract_settled`，包含判定与支出；相同结果不重复，金额或判定变化再通知 |
+| 已读 | 标记后未读数清零，重复标记幂等；不同用户未读数互不影响 |
+| 时间 | `createdAt` 为 Unix 时间戳，与当前时间偏差小于 10 分钟 |
+| 权限 | 游客 / 未登录读取或标记已读 401 |
+
+接口级 52 项断言全部通过。浏览器：Bob 的「通知」标签显示未读数 1，打开后看到「通知演示-151601」的分享通知并进入只读详情。
+
+通知测试账号（密码均为 `password123`）：`na151601@example.com`（Alice）、`nb151601@example.com`（Bob）、`nc151601@example.com`（Carol）。Bob 的通知已在浏览器中标记已读；Carol 仍有未读，可用于查看徽标。
+
 ### 前端
 
 - `npm run build` 通过（含 `vue-tsc` 类型检查）
-- 首屏 109KB，xlsx 拆成独立 chunk（420KB，按需加载）
+- 首屏 112KB，xlsx 拆成独立 chunk（420KB，按需加载）
 - Vite proxy 转发正常
 
-**已验证**：账号注册、登录态头部、好友列表、分享面板、我监督的与只读详情（browser_use）。**未验证**：合约创建、打卡、账单上传与对账的浏览器交互。
+**已验证**：账号注册、登录态头部、好友列表、分享面板、我监督的、只读详情、通知徽标与列表（browser_use）。**未验证**：合约创建、打卡、账单上传与对账的浏览器交互。
 
 ## 五、接口清单
 
@@ -150,6 +167,8 @@ npm run dev
 | POST | `/api/friends/requests` | 按账号精确查找并发送申请 |
 | POST | `/api/friends/requests/{id}/accept` | 接受申请 |
 | POST | `/api/friends/requests/{id}/decline` | 拒绝申请 |
+| GET | `/api/notifications` | 最近 50 条通知 + 未读数 |
+| POST | `/api/notifications/read` | 全部标记已读 |
 | GET | `/api/contracts` | 我的合约列表 |
 | POST | `/api/contracts` | 创建合约 |
 | GET | `/api/contracts/{id}` | 合约详情（含日历） |
@@ -177,8 +196,9 @@ npm run dev
 | `quota.go` | `newQuota()` / `Unlocked()` / `Lost()`，纯函数 |
 | `friends.go` | 好友申请、接受 / 拒绝、列表、解除 |
 | `shares.go` | 免登录监督链接、合约分享、我监督的与只读视图 |
-| `handlers.go` | 合约、打卡、对账 |
-| `schema.sql` | `users` / `sessions` / `friend_requests` / `friendships` / `contracts` / `contract_shares` / `checkins` / `settlements` / `supervisors` |
+| `notifications.go` | 站内通知写入、列表、已读；对账结果通知监督者 |
+| `handlers.go` | 合约、打卡、对账；对账变化时触发通知 |
+| `schema.sql` | `users` / `sessions` / `friend_requests` / `friendships` / `contracts` / `contract_shares` / `checkins` / `settlements` / `supervisors` / `notifications` |
 
 ### web/src/
 
@@ -186,9 +206,10 @@ npm run dev
 | --- | --- |
 | `api.ts` | 类型与请求封装 |
 | `lib/bill.ts` | 微信账单解析、分类、日总额聚合 |
-| `App.vue` | `/s/{token}` 与监督详情分流；我的合约 / 好友 / 我监督的三个标签 |
+| `App.vue` | `/s/{token}` 与监督详情分流；我的合约 / 好友 / 我监督的 / 通知四个标签 |
 | `components/AuthModal.vue` | 登录 / 注册 / 修改密码弹窗 |
 | `components/FriendsView.vue` | 添加好友、待处理申请、好友列表 |
+| `components/NotificationsView.vue` | 通知列表、未读圆点、点击跳转 |
 | `components/ContractForm.vue` | 创建表单 + 额度预览 |
 | `components/ContractDetail.vue` | 额度、统计、打卡、日历、对账入口、好友监督、免登录链接 |
 | `components/SharePanel.vue` | 合约分享给好友 / 撤销 |
@@ -203,7 +224,6 @@ npm run dev
 - 多目标 UI（数据层只有一个合约显示）
 - 手动记账
 - 冷静期倒计时
-- 站内通知（未做；已决定只做应用内，不做邮件 / 真实推送）
 - 生产部署（Go `embed` 打包单二进制）
 
 ## 八、已知问题
@@ -212,7 +232,8 @@ npm run dev
 - 同一邮箱格式的账号可能被抢注；好友查找需要精确匹配并限流
 - 登录已有账号不会合并当前游客的合约；只有「注册」会继承游客数据
 - 好友邀请链接未做；目前只能让对方报出注册时填的账号
-- 站内通知尚未实现：被分享、好友申请、违约等事件需要用户主动打开对应标签才能看到
+- 通知不是实时推送：只有打开应用或进入通知标签才能看到
+- 通知标签打开即全部标记已读，没有逐条已读；列表只取最近 50 条
 - `App.vue` 只显示 `contracts[0]`，多合约无法切换
 - 账单解析只支持微信 xlsx，支付宝与 CSV 未做
 - 剔除类别靠关键词匹配，边界情况（药品网购）可能误判
@@ -240,8 +261,7 @@ docker exec mysql8.4 mysql -uroot -pROOT123 -e "DROP DATABASE checkin;"
 ## 九、建议的下一步
 
 1. 好友邀请链接（账号是自编的邮箱形式，链接比让对方报账号更顺）
-2. 站内通知 + 未读徽标（好友申请、被分享、违约、未提交、规则变更、退出）
-3. 严格模式 + 未提交状态机（D+3 / D+7 / D+14、一次延期权）
-4. 多合约 UI 与跨合约总预算约束
-5. 生产部署（Go 单二进制 + nginx 反代 + SPA fallback）
-6. 人工走查合约、打卡、账单上传与对账（账号、好友、分享已在浏览器验证）
+2. 严格模式 + 未提交状态机（D+3 / D+7 / D+14、一次延期权）；事件直接复用 `notifications`
+3. 多合约 UI 与跨合约总预算约束
+4. 生产部署（Go 单二进制 + nginx 反代 + SPA fallback）
+5. 人工走查合约、打卡、账单上传与对账（账号、好友、分享、通知已在浏览器验证）
