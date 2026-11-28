@@ -125,9 +125,10 @@ func createSession(w http.ResponseWriter, userID int64) error {
 	}
 	token := base64.RawURLEncoding.EncodeToString(raw)
 	expires := time.Now().UTC().Add(sessionTTL)
+	// 用 UTC 字符串写入，避免驱动按 loc=Local 转换后与 UTC_TIMESTAMP() 差 8 小时。
 	if _, err := db.Exec(
 		"INSERT INTO sessions (user_id, token_hash, expires_at) VALUES (?, ?, ?)",
-		userID, hashToken(token), expires,
+		userID, hashToken(token), expires.Format("2006-01-02 15:04:05"),
 	); err != nil {
 		return err
 	}
