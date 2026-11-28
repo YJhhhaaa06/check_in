@@ -50,6 +50,21 @@ CREATE TABLE IF NOT EXISTS friendships (
   KEY idx_friend (friend_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- 好友邀请链接，一次性，7 天有效
+CREATE TABLE IF NOT EXISTS friend_invites (
+  id           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  from_user_id BIGINT UNSIGNED NOT NULL,
+  token        CHAR(36)        NOT NULL,
+  accepted_by  BIGINT UNSIGNED NULL,
+  accepted_at  DATETIME        NULL,
+  expires_at   DATETIME        NOT NULL COMMENT 'UTC 时间',
+  created_at   DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_token (token),
+  KEY idx_from (from_user_id),
+  KEY idx_expires (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 -- 合约
 CREATE TABLE IF NOT EXISTS contracts (
   id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
