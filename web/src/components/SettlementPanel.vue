@@ -100,7 +100,7 @@ const card = computed(() => {
     '我违约了。',
     `目标：${props.contract.title}`,
     `周期：${periodStart.value} 至 ${periodEnd.value}`,
-    `完成打卡 ${r.checkinDays}/${r.elapsed} 天（${r.completionRate}%）`,
+    `完成率 ${r.completionRate}%（赚到 ¥${yuan(r.earned)} / 应赚 ¥${yuan(r.possible)}）`,
     `可花额度 ¥${yuan(r.unlocked)}，实际支出 ¥${yuan(r.totalSpent)}`,
   ]
   if (r.over > 0) lines.push(`超支 ¥${yuan(r.over)}`)
@@ -244,7 +244,7 @@ async function copyCard() {
           </template>
         </p>
         <p class="mt-2 text-sm leading-relaxed text-zinc-500">
-          完成打卡 {{ result.checkinDays }}/{{ result.elapsed }} 天，
+          赚到 ¥{{ yuan(result.earned) }} / 应赚 ¥{{ yuan(result.possible) }}，
           完成率 <span class="font-medium" :class="result.completionRate < result.threshold ? 'text-red-600' : 'text-zinc-900'">{{ result.completionRate }}%</span>，
           阈值 {{ result.threshold }}%。
         </p>

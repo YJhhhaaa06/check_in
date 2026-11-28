@@ -60,8 +60,9 @@ function supervisorHint(state: string) {
 }
 
 function cellClass(d: DayCell) {
-  if (d.checked) return 'bg-zinc-900 text-white'
+  if (d.done) return 'bg-zinc-900 text-white'
   if (d.isToday) return 'bg-white text-zinc-900 ring-2 ring-inset ring-zinc-900'
+  if (d.partial) return 'bg-zinc-400 text-white'
   if (d.missed) return 'bg-red-50 text-red-500'
   return 'bg-zinc-100 text-zinc-400'
 }
@@ -119,9 +120,12 @@ function cellClass(d: DayCell) {
             {{ supervisorHint(data.submissionState) }}
           </p>
 
+          <p class="mt-2 text-xs text-zinc-400">
+            总额度 ¥{{ yuan(data.totalQuota) }} · 已解锁 ¥{{ yuan(data.unlocked) }}
+          </p>
+
           <p class="mt-3 text-sm leading-relaxed text-zinc-500">
-            打卡 {{ data.checkinDays }}/{{ data.elapsed }} 天，
-            完成率
+            已赚到 ¥{{ yuan(data.earned) }} / 应赚 ¥{{ yuan(data.possible) }}， 完成率
             <span
               class="font-medium"
               :class="data.completionRate < data.threshold ? 'text-red-600' : 'text-zinc-900'"
@@ -129,6 +133,25 @@ function cellClass(d: DayCell) {
               {{ data.completionRate }}%
             </span>
           </p>
+        </div>
+
+        <div v-if="data.goals.length" class="mt-7">
+          <h2 class="mb-3 text-sm font-medium text-zinc-700">目标</h2>
+          <div class="space-y-2">
+            <div
+              v-for="g in data.goals"
+              :key="g.key"
+              class="rounded-xl bg-white px-4 py-3"
+            >
+              <div class="flex items-center justify-between gap-3">
+                <span class="min-w-0 truncate text-sm text-zinc-800">{{ g.name }}</span>
+                <span class="shrink-0 text-xs text-zinc-400">每天 ¥{{ yuan(g.dailyQuota) }}</span>
+              </div>
+              <p v-if="g.pastDays > 0" class="mt-1 text-xs text-zinc-400">
+                已完成 {{ g.doneDays }}/{{ g.pastDays }} 天
+              </p>
+            </div>
+          </div>
         </div>
 
         <div class="mt-7">

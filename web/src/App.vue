@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { api, type BudgetInfo, type Contract, type Me, type NotificationItem } from './api'
+import { stateLabel, stateTone } from './lib/state'
 import AuthModal from './components/AuthModal.vue'
 import BudgetCard from './components/BudgetCard.vue'
 import BudgetModal from './components/BudgetModal.vue'
@@ -31,6 +32,11 @@ const showBudget = ref(false)
 const creating = ref(false)
 const loading = ref(true)
 const error = ref('')
+
+// 同一时间只有一个合约，其余都是历史
+const history = computed(() =>
+  contracts.value.filter((c) => c.id !== current.value?.id),
+)
 
 async function loadBudget() {
   try {
@@ -76,7 +82,8 @@ async function load() {
     const [user, list] = await Promise.all([api.me(), api.listContracts()])
     me.value = user
     contracts.value = list
-    current.value = list[0] ?? null
+    current.value = list.find((c) => c.status === 'active') ?? list[0] ?? null
+    creating.value = !current.value
     await loadBudget()
     void loadNotifications()
   } catch (e) {
@@ -108,6 +115,7 @@ function openContract(id: number) {
   const own = contracts.value.find((c) => c.id === id)
   if (own) {
     current.value = own
+    creating.value = false
     tab.value = 'main'
     return
   }
@@ -259,38 +267,14 @@ onMounted(() => {
         <div v-else class="space-y-5">
           <BudgetCard :budget="budget" @edit="showBudget = true" />
 
-          <div v-if="contracts.length" class="flex items-center gap-2 overflow-x-auto pb-1">
-            <button
-              v-for="c in contracts"
-              :key="c.id"
-              type="button"
-              class="shrink-0 rounded-full px-3 py-1.5 text-xs font-medium transition"
-              :class="
-                current?.id === c.id
-                  ? 'bg-zinc-900 text-white'
-                  : 'border border-zinc-200 bg-white text-zinc-600'
-              "
-              @click="current = c"
-            >
-              <span class="block max-w-[10rem] truncate">{{ c.title }}</span>
-            </button>
-            <button
-              type="button"
-              class="shrink-0 rounded-full border border-dashed border-zinc-300 px-3 py-1.5 text-xs font-medium text-zinc-500"
-              @click="creating = true"
-            >
-              + 新建
-            </button>
-          </div>
-
-          <template v-if="creating || !contracts.length">
+          <template v-if="creating || !current">
             <ContractForm
               :budget-info="budget"
               @created="onCreated"
               @need-budget="showBudget = true"
             />
             <button
-              v-if="contracts.length"
+              v-if="current"
               type="button"
               class="w-full text-xs text-zinc-400 underline underline-offset-2"
               @click="creating = false"
@@ -299,13 +283,37 @@ onMounted(() => {
             </button>
           </template>
           <ContractDetail
-            v-else-if="current"
+            v-else
             :contract="current"
             :authenticated="!!me?.authenticated"
             :budget-info="budget"
             @updated="onUpdated"
             @open-friends="tab = 'friends'"
+            @create-new="creating = true"
           />
+
+          <div v-if="history.length" class="border-t border-zinc-200 pt-4">
+            <p class="mb-2 text-xs text-zinc-400">历史合约</p>
+            <div class="space-y-2">
+              <button
+                v-for="c in history"
+                :key="c.id"
+                type="button"
+                class="flex w-full items-center justify-between gap-3 rounded-xl bg-white px-4 py-3 text-left transition hover:ring-1 hover:ring-zinc-300"
+                @click="current = c; creating = false"
+              >
+                <span class="min-w-0">
+                  <span class="block truncate text-sm text-zinc-800">{{ c.title }}</span>
+                  <span class="mt-0.5 block text-xs text-zinc-400">
+                    {{ c.startDate }} 起 {{ c.periodDays }} 天 · 解锁 ¥{{ (c.unlocked / 100).toFixed(0) }}
+                  </span>
+                </span>
+                <span class="shrink-0 text-xs" :class="stateTone(c.submissionState)">
+                  {{ stateLabel(c.submissionState) }}
+                </span>
+              </button>
+            </div>
+          </div>
         </div>
       </template>
       <FriendsView v-else-if="tab === 'friends'" />

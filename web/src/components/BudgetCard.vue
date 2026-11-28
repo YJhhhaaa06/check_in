@@ -10,20 +10,21 @@ const emit = defineEmits<{ edit: [] }>()
   <div class="rounded-xl bg-white px-4 py-4">
     <div class="flex items-start justify-between gap-3">
       <div class="min-w-0">
-        <p class="text-sm font-medium text-zinc-700">月度总预算</p>
+        <p class="text-sm font-medium text-zinc-700">每月可花</p>
         <template v-if="budget && budget.monthlyBudget > 0">
           <p class="mt-1 text-xs text-zinc-500">
-            已分配 ¥{{ yuan(budget.allocated) }} / 总预算 ¥{{ yuan(budget.monthlyBudget) }}
+            ¥{{ yuan(budget.monthlyBudget) }} / 月 · 折合每天 ¥{{ yuan(budget.dailyLimit) }}
           </p>
           <p
             class="mt-1 text-xs"
             :class="budget.remaining > 0 ? 'text-zinc-400' : 'text-amber-600'"
           >
-            剩余 ¥{{ yuan(budget.remaining) }}
+            {{ budget.month }}已占用 ¥{{ yuan(budget.usedThisMonth) }}，剩余
+            ¥{{ yuan(budget.remaining) }}
           </p>
         </template>
         <p v-else class="mt-1 text-xs leading-relaxed text-zinc-500">
-          设置一个月度总预算，再分配给不同目标。所有合约的预算之和不能超过它。
+          先设一个月度上限。合约在每个自然月发出的额度，加起来不会超过它。
         </p>
       </div>
       <button

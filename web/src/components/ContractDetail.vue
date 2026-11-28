@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { api, type BudgetInfo, type Contract, type DayCell, type SettlementResult } from '../api'
+import { api, type BudgetInfo, type Contract, type DayCell, type Goal, type SettlementResult } from '../api'
 import { yuan } from '../lib/money'
 import { stateHint, stateLabel, stateTone } from '../lib/state'
 import EditContractModal from './EditContractModal.vue'
@@ -12,7 +12,7 @@ const props = defineProps<{
   authenticated: boolean
   budgetInfo: BudgetInfo | null
 }>()
-const emit = defineEmits<{ updated: [Contract]; openFriends: [] }>()
+const emit = defineEmits<{ updated: [Contract]; openFriends: []; createNew: [] }>()
 
 const submitting = ref(false)
 const error = ref('')
@@ -25,6 +25,9 @@ const shareCopied = ref(false)
 
 const state = computed(() => props.contract.submissionState)
 const isEditable = computed(() => props.contract.status === 'active')
+const isRunning = computed(
+  () => props.contract.status === 'active' && props.contract.submissionState === 'active',
+)
 const showStateBanner = computed(() =>
   ['due', 'overdue', 'missing', 'defaulted'].includes(state.value),
 )
@@ -32,6 +35,20 @@ const canExtend = computed(
   () => !props.contract.extensionUsed && (state.value === 'due' || state.value === 'overdue'),
 )
 const settlementLabel = computed(() => (showStateBanner.value ? '提交对账' : '月末对账'))
+
+const pct = computed(() =>
+  props.contract.cap > 0
+    ? Math.min(100, Math.round((props.contract.unlocked / props.contract.cap) * 100))
+    : 0,
+)
+
+const unchecked = computed(() => props.contract.goals.filter((g) => !g.checkedToday))
+const allChecked = computed(
+  () => props.contract.goals.length > 0 && unchecked.value.length === 0,
+)
+const dailyQuota = computed(() =>
+  props.contract.goals.reduce((s, g) => s + g.dailyQuota, 0),
+)
 
 async function invite() {
   error.value = ''
@@ -65,34 +82,43 @@ async function onSettled(_r: SettlementResult) {
 }
 
 function onEdited(c: Contract) {
-  showEdit.value = false
+  // 规则编辑是连续动作，弹窗保持打开，只把最新合约回给父级
   emit('updated', c)
 }
 
-const pct = computed(() =>
-  props.contract.cap > 0
-    ? Math.min(100, Math.round((props.contract.unlocked / props.contract.cap) * 100))
-    : 0,
-)
-
-const todayCell = computed(() => props.contract.calendar.find((d) => d.isToday))
-const canCheckin = computed(
-  () => props.contract.status === 'active' && !!todayCell.value && !todayCell.value.checked,
-)
-
 function cellClass(d: DayCell) {
-  if (d.checked) return 'bg-zinc-900 text-white'
+  if (d.done) return 'bg-zinc-900 text-white'
   if (d.isToday) return 'bg-white text-zinc-900 ring-2 ring-inset ring-zinc-900'
+  if (d.partial) return 'bg-zinc-400 text-white'
   if (d.missed) return 'bg-red-50 text-red-500'
   return 'bg-zinc-100 text-zinc-400'
 }
 
-async function checkin() {
-  if (submitting.value) return
+async function toggleGoal(g: Goal) {
+  if (!isRunning.value || submitting.value) return
   error.value = ''
   submitting.value = true
   try {
-    const c = await api.checkin(props.contract.id)
+    const c = g.checkedToday
+      ? await api.cancelCheckin(props.contract.id, g.key)
+      : await api.checkin(props.contract.id, [g.key])
+    emit('updated', c)
+  } catch (e) {
+    error.value = (e as Error).message
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function checkAll() {
+  if (!isRunning.value || submitting.value || !unchecked.value.length) return
+  error.value = ''
+  submitting.value = true
+  try {
+    const c = await api.checkin(
+      props.contract.id,
+      unchecked.value.map((g) => g.key),
+    )
     emit('updated', c)
   } catch (e) {
     error.value = (e as Error).message
@@ -197,10 +223,76 @@ async function toggleStrict() {
       </button>
     </div>
 
+    <div>
+      <div class="mb-3 flex items-baseline justify-between">
+        <h2 class="text-sm font-medium text-zinc-700">今天</h2>
+        <span class="text-xs text-zinc-400">
+          ¥{{ yuan(contract.todayEarned) }} / ¥{{ yuan(contract.todayPossible) }}
+        </span>
+      </div>
+      <div class="space-y-2">
+        <button
+          v-for="g in contract.goals"
+          :key="g.key"
+          type="button"
+          class="flex w-full items-center gap-3 rounded-xl bg-white px-4 py-3 text-left transition disabled:opacity-60"
+          :disabled="!isRunning || submitting"
+          @click="toggleGoal(g)"
+        >
+          <span
+            class="flex h-5 w-5 flex-none items-center justify-center rounded-full border text-[11px]"
+            :class="
+              g.checkedToday
+                ? 'border-zinc-900 bg-zinc-900 text-white'
+                : 'border-zinc-300 text-transparent'
+            "
+          >
+            ✓
+          </span>
+          <span class="min-w-0 flex-1">
+            <span class="block truncate text-sm text-zinc-800">{{ g.name }}</span>
+            <span class="mt-0.5 block text-xs text-zinc-400">
+              每天 ¥{{ yuan(g.dailyQuota) }}
+              <template v-if="g.pastDays > 0">
+                · 已完成 {{ g.doneDays }}/{{ g.pastDays }} 天
+              </template>
+            </span>
+          </span>
+        </button>
+      </div>
+      <button
+        v-if="isRunning && !allChecked && contract.goals.length"
+        type="button"
+        :disabled="submitting"
+        class="mt-3 w-full rounded-xl bg-zinc-900 py-3.5 text-base font-medium text-white transition disabled:opacity-30"
+        @click="checkAll"
+      >
+        {{
+          submitting
+            ? '打卡中…'
+            : `全部完成，解锁 ¥${yuan(contract.todayPossible - contract.todayEarned)}`
+        }}
+      </button>
+      <p v-else-if="isRunning && allChecked" class="mt-3 text-center text-xs text-zinc-400">
+        今天已全部完成，点一下目标可以撤销。
+      </p>
+      <p
+        v-else-if="contract.status === 'settled'"
+        class="mt-3 text-center text-xs text-zinc-400"
+      >
+        合约已结算。
+      </p>
+      <p v-else-if="!isRunning" class="mt-3 text-center text-xs text-zinc-400">
+        今天不在合约周期内。
+      </p>
+    </div>
+
     <div class="grid grid-cols-3 gap-3">
       <div class="rounded-xl bg-white px-3 py-3 text-center">
-        <div class="text-xl font-semibold tabular-nums">{{ contract.checkinDays }}</div>
-        <div class="mt-1 text-xs text-zinc-500">已打卡</div>
+        <div class="text-xl font-semibold tabular-nums">
+          {{ contract.completionRate }}<span class="text-sm text-zinc-400">%</span>
+        </div>
+        <div class="mt-1 text-xs text-zinc-500">完成率</div>
       </div>
       <div class="rounded-xl bg-white px-3 py-3 text-center">
         <div class="text-xl font-semibold tabular-nums text-red-500">
@@ -221,7 +313,7 @@ async function toggleStrict() {
         <div class="min-w-0">
           <p class="text-sm font-medium text-zinc-700">严格模式</p>
           <p class="mt-1 text-xs leading-relaxed text-zinc-400">
-            修改目标或预算会通知监督者；退出也会被看到。
+            增删目标、改额度会通知监督者；退出也会被看到。
             <span v-if="!authenticated">登录并分享给好友后，变更才会通知到人。</span>
           </p>
         </div>
@@ -241,24 +333,6 @@ async function toggleStrict() {
       </div>
     </div>
 
-    <button
-      :disabled="!canCheckin || submitting"
-      class="w-full rounded-xl bg-zinc-900 py-4 text-base font-medium text-white transition disabled:opacity-25"
-      @click="checkin"
-    >
-      {{
-        submitting
-          ? '打卡中…'
-          : canCheckin
-            ? `打卡，解锁 ¥${yuan(contract.dailyUnlock)}`
-            : contract.status !== 'active'
-              ? '合约已结算'
-              : todayCell && todayCell.checked
-                ? '今天已打卡'
-                : '今天不在周期内'
-      }}
-    </button>
-
     <p v-if="error" class="text-center text-sm text-red-600">{{ error }}</p>
 
     <div>
@@ -277,7 +351,8 @@ async function toggleStrict() {
         </div>
       </div>
       <p class="mt-3 text-xs leading-relaxed text-zinc-400">
-        空格是被浪费掉的日子。每空一天，你少解锁 ¥{{ yuan(contract.dailyUnlock) }}。
+        每天最多解锁 ¥{{ yuan(dailyQuota) }}，缺哪个目标就少拿它那一份。
+        到目前为止少解锁 ¥{{ yuan(contract.lost) }}。
       </p>
     </div>
 
@@ -286,6 +361,14 @@ async function toggleStrict() {
       @click="showSettlement = true"
     >
       {{ settlementLabel }}
+    </button>
+
+    <button
+      v-if="contract.status !== 'active'"
+      class="w-full rounded-xl bg-zinc-900 py-3.5 text-base font-medium text-white"
+      @click="emit('createNew')"
+    >
+      开始新合约
     </button>
 
     <SharePanel
@@ -311,7 +394,6 @@ async function toggleStrict() {
   <EditContractModal
     v-if="showEdit"
     :contract="contract"
-    :budget-info="budgetInfo"
     @close="showEdit = false"
     @updated="onEdited"
   />

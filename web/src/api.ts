@@ -1,30 +1,54 @@
+export interface Goal {
+  key: string
+  name: string
+  dailyQuota: number
+  checkedToday: boolean
+  doneDays: number
+  pastDays: number
+}
+
 export interface DayCell {
   date: string
-  checked: boolean
-  missed: boolean
+  earned: number
+  possible: number
   isToday: boolean
   isFuture: boolean
+  done: boolean
+  partial: boolean
+  missed: boolean
 }
 
 export interface Contract {
   id: number
   title: string
-  monthlyBudget: number
   periodDays: number
   startDate: string
   initialQuota: number
+  totalQuota: number
   dailyUnlock: number
   status: string
   strict: boolean
   deadline: string
   extensionUsed: boolean
   submissionState: string
-  checkinDays: number
-  elapsed: number
   unlocked: number
   cap: number
   lost: number
+  earned: number
+  possible: number
+  completionRate: number
+  fullDays: number
+  elapsed: number
+  finishedDays: number
+  todayEarned: number
+  todayPossible: number
+  goals: Goal[]
   calendar: DayCell[]
+}
+
+export interface GoalInput {
+  name: string
+  dailyQuota: number
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -49,8 +73,11 @@ export interface Me {
 
 export interface BudgetInfo {
   monthlyBudget: number
-  allocated: number
+  dailyLimit: number
+  usedThisMonth: number
   remaining: number
+  month: string
+  daysInMonth: number
 }
 
 export interface Friend {
@@ -202,21 +229,37 @@ export const api = {
 
   createContract: (payload: {
     title: string
-    monthlyBudget: number
+    initialQuota: number
     periodDays: number
     startDate: string
     strict: boolean
+    goals: GoalInput[]
   }) =>
     request<Contract>('/api/contracts', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
-  updateContract: (id: number, payload: { title: string; monthlyBudget: number }) =>
+  updateContract: (id: number, payload: { title: string }) =>
     request<Contract>(`/api/contracts/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
+
+  addGoal: (id: number, payload: GoalInput) =>
+    request<Contract>(`/api/contracts/${id}/goals`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateGoal: (id: number, key: string, payload: GoalInput) =>
+    request<Contract>(`/api/contracts/${id}/goals/${key}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteGoal: (id: number, key: string) =>
+    request<Contract>(`/api/contracts/${id}/goals/${key}`, { method: 'DELETE' }),
 
   setStrict: (id: number, enabled: boolean) =>
     request<Contract>(`/api/contracts/${id}/strict`, {
@@ -227,8 +270,14 @@ export const api = {
   useExtension: (id: number) =>
     request<Contract>(`/api/contracts/${id}/extension`, { method: 'POST' }),
 
-  checkin: (id: number) =>
-    request<Contract>(`/api/contracts/${id}/checkin`, { method: 'POST' }),
+  checkin: (id: number, goalKeys: string[]) =>
+    request<Contract>(`/api/contracts/${id}/checkins`, {
+      method: 'POST',
+      body: JSON.stringify({ goalKeys }),
+    }),
+
+  cancelCheckin: (id: number, key: string) =>
+    request<Contract>(`/api/contracts/${id}/checkins/${key}`, { method: 'DELETE' }),
 
   settle: (id: number, dailyTotals: { date: string; amount: number }[]) =>
     request<SettlementResult>(`/api/contracts/${id}/settlement`, {
@@ -249,11 +298,17 @@ export interface SharedView {
   title: string
   startDate: string
   periodDays: number
-  checkinDays: number
+  fullDays: number
   elapsed: number
   completionRate: number
   unlocked: number
   cap: number
+  totalQuota: number
+  earned: number
+  possible: number
+  todayEarned: number
+  todayPossible: number
+  goals: Goal[]
   status: string
   strict: boolean
   deadline: string
@@ -273,8 +328,10 @@ export interface SettlementResult {
   totalSpent: number
   unlocked: number
   over: number
+  earned: number
+  possible: number
   completionRate: number
-  checkinDays: number
+  fullDays: number
   elapsed: number
   verdict: Verdict
   threshold: number

@@ -6,6 +6,7 @@ export const STATE_LABELS: Record<string, string> = {
   defaulted: '未提交违约',
   settled: '已结算',
   abandoned: '已放弃',
+  archived: '已归档',
 }
 
 export function stateLabel(state: string): string {
