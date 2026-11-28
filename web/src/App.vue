@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { api, type Contract } from './api'
+import { api, type Contract, type Me } from './api'
+import AuthModal from './components/AuthModal.vue'
 import ContractForm from './components/ContractForm.vue'
 import ContractDetail from './components/ContractDetail.vue'
 import SuperviseView from './components/SuperviseView.vue'
@@ -11,6 +12,8 @@ const shareToken = ref<string | null>(shareMatch ? shareMatch[1] : null)
 
 const contracts = ref<Contract[]>([])
 const current = ref<Contract | null>(null)
+const me = ref<Me | null>(null)
+const authMode = ref<'login' | 'register' | 'password' | null>(null)
 const loading = ref(true)
 const error = ref('')
 
@@ -18,8 +21,10 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    contracts.value = await api.listContracts()
-    current.value = contracts.value[0] ?? null
+    const [user, list] = await Promise.all([api.me(), api.listContracts()])
+    me.value = user
+    contracts.value = list
+    current.value = list[0] ?? null
   } catch (e) {
     error.value = (e as Error).message
   } finally {
@@ -37,6 +42,22 @@ function onUpdated(c: Contract) {
   contracts.value = contracts.value.map((x) => (x.id === c.id ? c : x))
 }
 
+function onAuthDone(user: Me) {
+  me.value = user
+  authMode.value = null
+  void load()
+}
+
+async function logout() {
+  error.value = ''
+  try {
+    await api.logout()
+    await load()
+  } catch (e) {
+    error.value = (e as Error).message
+  }
+}
+
 onMounted(() => {
   if (!shareToken.value) load()
 })
@@ -47,9 +68,59 @@ onMounted(() => {
   <div v-else class="min-h-screen bg-zinc-50 text-zinc-900">
     <div class="mx-auto max-w-md px-5 pb-20 pt-10">
       <header class="mb-8">
-        <h1 class="text-lg font-semibold tracking-tight">打卡</h1>
-        <p class="mt-1 text-sm text-zinc-500">你的自律，是你消费的许可证</p>
+        <div class="flex items-start justify-between gap-4">
+          <div>
+            <h1 class="text-lg font-semibold tracking-tight">打卡</h1>
+            <p class="mt-1 text-sm text-zinc-500">你的自律，是你消费的许可证</p>
+          </div>
+          <button
+            v-if="me && !me.authenticated"
+            type="button"
+            class="shrink-0 rounded-full border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 transition hover:border-zinc-900"
+            @click="authMode = 'login'"
+          >
+            登录 / 注册
+          </button>
+        </div>
+        <div
+          v-if="me && me.authenticated"
+          class="mt-4 flex items-center justify-between gap-3 border-t border-zinc-200 pt-3"
+        >
+          <span class="min-w-0 truncate text-xs text-zinc-400" :title="me.account">
+            {{ me.account }}
+          </span>
+          <div class="flex shrink-0 items-center gap-3">
+            <button
+              type="button"
+              class="text-xs text-zinc-500 underline underline-offset-2 hover:text-zinc-900"
+              @click="authMode = 'password'"
+            >
+              修改密码
+            </button>
+            <button
+              type="button"
+              class="text-xs text-zinc-500 underline underline-offset-2 hover:text-zinc-900"
+              @click="logout"
+            >
+              退出
+            </button>
+          </div>
+        </div>
       </header>
+
+      <div
+        v-if="me && !me.authenticated"
+        class="mb-6 rounded-xl border border-zinc-200 bg-white px-4 py-3 text-xs leading-relaxed text-zinc-500"
+      >
+        当前是游客身份，换设备或清 cookie 会丢数据。
+        <button
+          type="button"
+          class="font-medium text-zinc-900 underline underline-offset-2"
+          @click="authMode = 'register'"
+        >
+          注册保存
+        </button>
+      </div>
 
       <p v-if="loading" class="text-sm text-zinc-500">加载中…</p>
       <p v-else-if="error" class="text-sm text-red-600">{{ error }}</p>
@@ -59,5 +130,12 @@ onMounted(() => {
         <ContractForm v-else @created="onCreated" />
       </template>
     </div>
+
+    <AuthModal
+      v-if="authMode"
+      :mode="authMode"
+      @close="authMode = null"
+      @done="onAuthDone"
+    />
   </div>
 </template>

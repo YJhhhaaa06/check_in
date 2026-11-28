@@ -37,7 +37,35 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return data as T
 }
 
+export interface Me {
+  authenticated: boolean
+  account: string
+  name: string
+}
+
 export const api = {
+  me: () => request<Me>('/api/auth/me'),
+
+  register: (account: string, password: string) =>
+    request<Me>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ account, password }),
+    }),
+
+  login: (account: string, password: string) =>
+    request<Me>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ account, password }),
+    }),
+
+  logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<Me>('/api/auth/password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
+
   listContracts: () => request<Contract[]>('/api/contracts'),
 
   createContract: (payload: {
