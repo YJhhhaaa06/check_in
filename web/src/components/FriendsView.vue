@@ -10,6 +10,35 @@ const notice = ref('')
 const account = ref('')
 const submitting = ref(false)
 const actionId = ref<number | null>(null)
+const inviteUrl = ref('')
+const inviteCopied = ref(false)
+const inviteLoading = ref(false)
+
+async function createInvite() {
+  if (inviteLoading.value) return
+  inviteLoading.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    const r = await api.createFriendInvite()
+    inviteUrl.value = `${window.location.origin}/f/${r.token}`
+    notice.value = '邀请链接已生成'
+  } catch (e) {
+    error.value = (e as Error).message
+  } finally {
+    inviteLoading.value = false
+  }
+}
+
+async function copyInvite() {
+  try {
+    await navigator.clipboard.writeText(inviteUrl.value)
+    inviteCopied.value = true
+    setTimeout(() => (inviteCopied.value = false), 2000)
+  } catch {
+    inviteCopied.value = false
+  }
+}
 
 async function fetchAll() {
   const [f, r] = await Promise.all([api.listFriends(), api.listFriendRequests()])
@@ -137,6 +166,35 @@ onMounted(load)
 
     <p v-if="notice" class="text-sm text-emerald-600">{{ notice }}</p>
     <p v-if="error" class="text-sm text-red-600">{{ error }}</p>
+
+    <div class="rounded-xl bg-white px-4 py-4">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <p class="text-sm font-medium text-zinc-700">邀请链接</p>
+          <p class="mt-1 text-xs leading-relaxed text-zinc-400">
+            一次性链接，7 天内有效；对方登录后打开即可加你为好友。
+          </p>
+        </div>
+        <button
+          type="button"
+          class="shrink-0 rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-30"
+          :disabled="inviteLoading"
+          @click="createInvite"
+        >
+          {{ inviteLoading ? '生成中…' : '生成' }}
+        </button>
+      </div>
+      <div v-if="inviteUrl" class="mt-3">
+        <p class="break-all text-xs text-zinc-700">{{ inviteUrl }}</p>
+        <button
+          type="button"
+          class="mt-2 text-xs font-medium text-zinc-900 underline underline-offset-2"
+          @click="copyInvite"
+        >
+          {{ inviteCopied ? '已复制' : '复制链接' }}
+        </button>
+      </div>
+    </div>
 
     <p v-if="loading" class="text-sm text-zinc-500">加载中…</p>
     <template v-else>

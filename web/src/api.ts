@@ -64,6 +64,17 @@ export interface FriendRequests {
   outgoing: FriendRequest[]
 }
 
+export interface FriendInvite {
+  token: string
+  expiresAt: number
+}
+
+export interface FriendInviteInfo {
+  account: string
+  name: string
+  expiresAt: number
+}
+
 export interface ContractShare {
   id: number
   account: string
@@ -138,6 +149,15 @@ export const api = {
 
   removeFriend: (id: number) =>
     request<{ ok: boolean }>(`/api/friends/${id}`, { method: 'DELETE' }),
+
+  createFriendInvite: () =>
+    request<FriendInvite>('/api/friends/invites', { method: 'POST' }),
+
+  getFriendInvite: (token: string) =>
+    request<FriendInviteInfo>(`/api/friends/invites/${token}`),
+
+  acceptFriendInvite: (token: string) =>
+    request<Friend>(`/api/friends/invites/${token}/accept`, { method: 'POST' }),
 
   listContractShares: (contractId: number) =>
     request<ContractShare[]>(`/api/contracts/${contractId}/shares`),

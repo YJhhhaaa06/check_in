@@ -4,14 +4,17 @@ import { api, type Contract, type Me, type NotificationItem } from './api'
 import AuthModal from './components/AuthModal.vue'
 import ContractForm from './components/ContractForm.vue'
 import ContractDetail from './components/ContractDetail.vue'
+import FriendInviteView from './components/FriendInviteView.vue'
 import FriendsView from './components/FriendsView.vue'
 import NotificationsView from './components/NotificationsView.vue'
 import SupervisedList from './components/SupervisedList.vue'
 import SuperviseView from './components/SuperviseView.vue'
 
-// 没有路由库：/s/{token} 是监督者的只读页，其余都进主流程
+// 没有路由库：/s/{token} 是监督者只读页，/f/{token} 是好友邀请页，其余走主流程
 const shareMatch = window.location.pathname.match(/^\/s\/([^/]+)$/)
 const shareToken = ref<string | null>(shareMatch ? shareMatch[1] : null)
+const inviteMatch = window.location.pathname.match(/^\/f\/([^/]+)$/)
+const inviteToken = ref<string | null>(inviteMatch ? inviteMatch[1] : null)
 
 const contracts = ref<Contract[]>([])
 const current = ref<Contract | null>(null)
@@ -110,12 +113,13 @@ async function logout() {
 }
 
 onMounted(() => {
-  if (!shareToken.value) load()
+  if (!shareToken.value && !inviteToken.value) load()
 })
 </script>
 
 <template>
   <SuperviseView v-if="shareToken" :token="shareToken" />
+  <FriendInviteView v-else-if="inviteToken" :token="inviteToken" />
   <SuperviseView
     v-else-if="supervisedId"
     :contract-id="supervisedId"
