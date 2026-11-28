@@ -1,6 +1,6 @@
 # 交接文档
 
-> 最后更新 2026-11-28。MVP 六件事与账号体系已完成，接口级与浏览器验证通过。
+> 最后更新 2026-11-28。MVP 六件事、账号、好友与合约分享已完成，接口级与浏览器验证通过。
 
 ## 一、当前状态
 
@@ -13,6 +13,8 @@
 | MVP-5 | 对账与两类违约判定 | 完成 |
 | MVP-6 | 监督者只读页 + 惩罚卡片 | 完成 |
 | AUTH-1 | 邮箱格式账号、会话登录、游客数据继承 | 完成 |
+| FRIEND-1 | 好友申请、接受 / 拒绝、好友列表、解除 | 完成 |
+| SHARE-1 | 合约分享给好友、我监督的、只读详情 | 完成 |
 
 ## 二、启动方式
 
@@ -55,7 +57,7 @@ npm run dev
 | 账号形态 | 邮箱格式的登录名，只校验格式与唯一性，不验证真实可达，不发邮件 | 无法证明归属，可能被抢注；忘记密码无法找回 |
 | 登录实现 | HttpOnly session cookie，服务端 `sessions` 表可撤销 | 不用 JWT；以后做小程序 / 原生 App 再补 |
 | 通知通道 | 只做站内通知 + 未读徽标 | 监督者不打开应用就看不到，及时性弱 |
-| 社交模型 | 全局好友 + 合约分享（下一步做） | 比「合约级邀请」多一层好友申请 / 列表 / 隐私 |
+| 社交模型 | 全局好友 + 合约分享；好友通过账号精确查找，合约由所有者显式分享 | 比「合约级邀请」多一层好友申请 / 列表 / 隐私；邀请链接尚未做 |
 
 账号不发送任何邮件，注册页已提示「忘记密码无法找回」。登录后可改密码，改密码会让其他设备退出。
 
@@ -105,13 +107,32 @@ npm run dev
 
 本地库因整数改造前的 `DECIMAL` 表不兼容，已 `DROP DATABASE checkin` 重建；当前是全新测试数据。
 
+### 好友与合约分享（2026-11-28）
+
+| 场景 | 结果 |
+| --- | --- |
+| 好友申请 | 发送 201、重复 409、自己 400、不存在的账号 404 |
+| 接受 / 拒绝 | 只能由接收人操作；接受后双向好友，拒绝后待处理清空 |
+| 好友列表 | 双向可见；解除后双方列表同步移除 |
+| 分享权限 | 只有所有者能分享；只能分享给好友，非好友 400 |
+| 监督列表 | 被分享者只看到被分享的合约，带分享者账号 |
+| 监督详情 | 只读，含标题、日历、对账字段；未分享者 404 |
+| 撤销 | 撤销后监督列表与详情立即失效 |
+| 解除好友 | 自动撤销双方之间的合约分享 |
+| 匿名链接 | 原 `/api/share/{token}` 正常，且不返回分享者账号 |
+| 游客 / 未登录 | 好友与分享接口 401 |
+
+接口级：好友 37 项断言、分享 47 项断言全部通过。浏览器：Alice 的合约页显示 Bob「已分享」；Bob 在「我监督的」中打开只读详情并看到分享者与返回按钮。
+
+当前测试账号（密码均为 `password123`）：`alice1128145406@example.com`、`bob1128145406@example.com`；Alice 的合约「监督测试-1128145406」已分享给 Bob。
+
 ### 前端
 
 - `npm run build` 通过（含 `vue-tsc` 类型检查）
-- 首屏 97KB，xlsx 拆成独立 chunk（420KB，按需加载）
+- 首屏 109KB，xlsx 拆成独立 chunk（420KB，按需加载）
 - Vite proxy 转发正常
 
-**已验证**：账号注册、登录态头部布局（browser_use）。**未验证**：合约创建、打卡、账单上传与对账的浏览器交互。
+**已验证**：账号注册、登录态头部、好友列表、分享面板、我监督的与只读详情（browser_use）。**未验证**：合约创建、打卡、账单上传与对账的浏览器交互。
 
 ## 五、接口清单
 
@@ -123,14 +144,25 @@ npm run dev
 | POST | `/api/auth/logout` | 退出，删除当前会话 |
 | GET | `/api/auth/me` | 当前身份；游客返回 `authenticated:false`，不创建游客 |
 | POST | `/api/auth/password` | 修改密码，需登录 |
+| GET | `/api/friends` | 好友列表 |
+| DELETE | `/api/friends/{id}` | 解除好友，同时撤销双方分享 |
+| GET | `/api/friends/requests` | 收到的 / 发出的待处理申请 |
+| POST | `/api/friends/requests` | 按账号精确查找并发送申请 |
+| POST | `/api/friends/requests/{id}/accept` | 接受申请 |
+| POST | `/api/friends/requests/{id}/decline` | 拒绝申请 |
 | GET | `/api/contracts` | 我的合约列表 |
 | POST | `/api/contracts` | 创建合约 |
 | GET | `/api/contracts/{id}` | 合约详情（含日历） |
 | POST | `/api/contracts/{id}/checkin` | 今天打卡 |
 | POST | `/api/contracts/{id}/settlement` | 提交日总额并结算 |
 | GET | `/api/contracts/{id}/settlement` | 读取最近结算 |
-| POST | `/api/contracts/{id}/supervisor` | 生成或复用监督链接 |
-| GET | `/api/share/{token}` | 监督者只读视图，无身份 |
+| POST | `/api/contracts/{id}/supervisor` | 生成或复用免登录监督链接 |
+| GET | `/api/contracts/{id}/shares` | 好友及分享状态，仅所有者 |
+| POST | `/api/contracts/{id}/shares` | 分享给某个好友 |
+| DELETE | `/api/contracts/{id}/shares/{userId}` | 撤销分享 |
+| GET | `/api/supervised` | 我监督的合约列表 |
+| GET | `/api/supervised/{id}` | 监督详情，只读 |
+| GET | `/api/share/{token}` | 免登录只读视图，无身份 |
 
 ## 六、代码地图
 
@@ -143,8 +175,10 @@ npm run dev
 | `auth.go` | 账号校验、bcrypt、会话、游客身份、登录限流、认证接口 |
 | `auth_test.go` | 账号格式与密码长度单测 |
 | `quota.go` | `newQuota()` / `Unlocked()` / `Lost()`，纯函数 |
-| `handlers.go` | 合约、打卡、对账、监督者 |
-| `schema.sql` | `users` / `sessions` / `contracts` / `checkins` / `settlements` / `supervisors` |
+| `friends.go` | 好友申请、接受 / 拒绝、列表、解除 |
+| `shares.go` | 免登录监督链接、合约分享、我监督的与只读视图 |
+| `handlers.go` | 合约、打卡、对账 |
+| `schema.sql` | `users` / `sessions` / `friend_requests` / `friendships` / `contracts` / `contract_shares` / `checkins` / `settlements` / `supervisors` |
 
 ### web/src/
 
@@ -152,12 +186,15 @@ npm run dev
 | --- | --- |
 | `api.ts` | 类型与请求封装 |
 | `lib/bill.ts` | 微信账单解析、分类、日总额聚合 |
-| `App.vue` | `/s/{token}` 分流；主流程、账号头部、游客提示、登录弹窗 |
+| `App.vue` | `/s/{token}` 与监督详情分流；我的合约 / 好友 / 我监督的三个标签 |
 | `components/AuthModal.vue` | 登录 / 注册 / 修改密码弹窗 |
+| `components/FriendsView.vue` | 添加好友、待处理申请、好友列表 |
 | `components/ContractForm.vue` | 创建表单 + 额度预览 |
-| `components/ContractDetail.vue` | 额度、统计、打卡、日历、对账入口、邀请监督者 |
+| `components/ContractDetail.vue` | 额度、统计、打卡、日历、对账入口、好友监督、免登录链接 |
+| `components/SharePanel.vue` | 合约分享给好友 / 撤销 |
+| `components/SupervisedList.vue` | 我监督的合约列表 |
 | `components/SettlementPanel.vue` | 上传 → 复核剔除 → 对账结果 → 惩罚卡片 |
-| `components/SuperviseView.vue` | 监督者只读页 |
+| `components/SuperviseView.vue` | 监督只读页；支持免登录 token 与登录后的合约 ID |
 
 ## 七、设计里已有但本期未实现
 
@@ -174,7 +211,8 @@ npm run dev
 - 账号只校验邮箱格式，不验证真实可达；没有找回密码，忘记只能换账号重注册
 - 同一邮箱格式的账号可能被抢注；好友查找需要精确匹配并限流
 - 登录已有账号不会合并当前游客的合约；只有「注册」会继承游客数据
-- 好友关系、合约分享、站内通知尚未实现
+- 好友邀请链接未做；目前只能让对方报出注册时填的账号
+- 站内通知尚未实现：被分享、好友申请、违约等事件需要用户主动打开对应标签才能看到
 - `App.vue` 只显示 `contracts[0]`，多合约无法切换
 - 账单解析只支持微信 xlsx，支付宝与 CSV 未做
 - 剔除类别靠关键词匹配，边界情况（药品网购）可能误判
@@ -201,10 +239,9 @@ docker exec mysql8.4 mysql -uroot -pROOT123 -e "DROP DATABASE checkin;"
 
 ## 九、建议的下一步
 
-1. 好友：邮箱精确查找 + 邀请链接，申请 / 接受 / 列表 / 删除
-2. 合约分享给好友，监督者端增加「我监督的」列表
-3. 站内通知 + 未读徽标（违约、未提交、规则变更、退出）
-4. 严格模式 + 未提交状态机（D+3 / D+7 / D+14、一次延期权）
-5. 多合约 UI 与跨合约总预算约束
-6. 生产部署（Go 单二进制 + nginx 反代 + SPA fallback）
-7. 人工走查合约、打卡、账单上传与对账（账号流程已在浏览器验证）
+1. 好友邀请链接（账号是自编的邮箱形式，链接比让对方报账号更顺）
+2. 站内通知 + 未读徽标（好友申请、被分享、违约、未提交、规则变更、退出）
+3. 严格模式 + 未提交状态机（D+3 / D+7 / D+14、一次延期权）
+4. 多合约 UI 与跨合约总预算约束
+5. 生产部署（Go 单二进制 + nginx 反代 + SPA fallback）
+6. 人工走查合约、打卡、账单上传与对账（账号、好友、分享已在浏览器验证）
