@@ -61,9 +61,24 @@ CREATE TABLE IF NOT EXISTS contracts (
   initial_quota  BIGINT          NOT NULL COMMENT '初始额度 I，单位分，预支自 B',
   daily_unlock   BIGINT          NOT NULL COMMENT '每日解锁 U，单位分',
   status         VARCHAR(16)     NOT NULL DEFAULT 'active' COMMENT 'active/settled/abandoned',
+  strict             TINYINT(1)  NOT NULL DEFAULT 0 COMMENT '1=严格模式，规则变更会通知监督者',
+  extended_due_date  DATE        NULL COMMENT '一次延期后的提交截止日',
   created_at     DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   KEY idx_user_status (user_id, status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 合约事件：里程碑去重 + 严格模式规则变更
+CREATE TABLE IF NOT EXISTS contract_events (
+  id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  contract_id BIGINT UNSIGNED NOT NULL,
+  type        VARCHAR(32)     NOT NULL COMMENT 'due/overdue/missing/defaulted/rule_changed/strict_exit/extension_used',
+  dedupe_key  VARCHAR(64)     NULL COMMENT '里程碑去重键；规则变更留空可多条',
+  detail      VARCHAR(512)    NOT NULL DEFAULT '',
+  created_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_contract_dedupe (contract_id, dedupe_key),
+  KEY idx_contract (contract_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- 合约分享给好友，只读监督

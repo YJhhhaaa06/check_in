@@ -63,22 +63,25 @@ func handleCreateSupervisor(w http.ResponseWriter, r *http.Request) {
 }
 
 type sharedView struct {
-	Title        string    `json:"title"`
-	StartDate    string    `json:"startDate"`
-	PeriodDays   int       `json:"periodDays"`
-	CheckinDays  int       `json:"checkinDays"`
-	Elapsed      int       `json:"elapsed"`
-	Completion   int       `json:"completionRate"`
-	Unlocked     int64     `json:"unlocked"` // 分
-	Cap          int64     `json:"cap"`      // 分
-	Status       string    `json:"status"`
-	Verdict      string    `json:"verdict"`
-	TotalSpent   int64     `json:"totalSpent"` // 分
-	Over         int64     `json:"over"`       // 分
-	Threshold    int       `json:"threshold"`
-	Calendar     []dayCell `json:"calendar"`
-	OwnerAccount string    `json:"ownerAccount,omitempty"`
-	OwnerName    string    `json:"ownerName,omitempty"`
+	Title           string    `json:"title"`
+	StartDate       string    `json:"startDate"`
+	PeriodDays      int       `json:"periodDays"`
+	CheckinDays     int       `json:"checkinDays"`
+	Elapsed         int       `json:"elapsed"`
+	Completion      int       `json:"completionRate"`
+	Unlocked        int64     `json:"unlocked"` // 分
+	Cap             int64     `json:"cap"`      // 分
+	Status          string    `json:"status"`
+	Verdict         string    `json:"verdict"`
+	TotalSpent      int64     `json:"totalSpent"` // 分
+	Over            int64     `json:"over"`       // 分
+	Threshold       int       `json:"threshold"`
+	Calendar        []dayCell `json:"calendar"`
+	Strict          bool      `json:"strict"`
+	Deadline        string    `json:"deadline"`
+	SubmissionState string    `json:"submissionState"`
+	OwnerAccount    string    `json:"ownerAccount,omitempty"`
+	OwnerName       string    `json:"ownerName,omitempty"`
 }
 
 // buildSharedView 汇总一份只读合约视图，匿名链接与好友监督共用。
@@ -93,16 +96,19 @@ func buildSharedView(contractID int64) (*sharedView, error) {
 	}
 
 	out := &sharedView{
-		Title:       view.Title,
-		StartDate:   view.StartDate,
-		PeriodDays:  view.PeriodDays,
-		CheckinDays: view.CheckinDays,
-		Elapsed:     view.Elapsed,
-		Unlocked:    view.Unlocked,
-		Cap:         view.Cap,
-		Status:      view.Status,
-		Threshold:   completionThreshold,
-		Calendar:    view.Calendar,
+		Title:           view.Title,
+		StartDate:       view.StartDate,
+		PeriodDays:      view.PeriodDays,
+		CheckinDays:     view.CheckinDays,
+		Elapsed:         view.Elapsed,
+		Unlocked:        view.Unlocked,
+		Cap:             view.Cap,
+		Status:          view.Status,
+		Threshold:       completionThreshold,
+		Calendar:        view.Calendar,
+		Strict:          view.Strict,
+		Deadline:        view.Deadline,
+		SubmissionState: view.SubmissionState,
 	}
 	if view.Elapsed > 0 {
 		out.Completion = int(float64(view.CheckinDays) / float64(view.Elapsed) * 100)
@@ -252,7 +258,10 @@ func handleShareContract(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var title string
-	if err := db.QueryRow("SELECT title FROM contracts WHERE id = ?", contractID).Scan(&title); err != nil {
+	var strict int
+	if err := db.QueryRow(
+		"SELECT title, strict FROM contracts WHERE id = ?", contractID,
+	).Scan(&title, &strict); err != nil {
 		writeError(w, http.StatusInternalServerError, "分享失败")
 		return
 	}
@@ -269,6 +278,14 @@ func handleShareContract(w http.ResponseWriter, r *http.Request) {
 			req.UserID, "contract_shared", me, contractID,
 			fmt.Sprintf("%s 把「%s」分享给你", currentAuth(r).Account, title),
 		)
+		if strict == 1 {
+			var recipient string
+			if err := db.QueryRow("SELECT account FROM users WHERE id = ?", req.UserID).Scan(&recipient); err != nil {
+				recipient = "好友"
+			}
+			notifyRuleChange(contractID, me, currentAuth(r).Account, title,
+				fmt.Sprintf("把 %s 加入监督者", recipient))
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -294,12 +311,30 @@ func handleUnshareContract(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "合约不存在")
 		return
 	}
+
+	var title string
+	var strict int
+	if err := db.QueryRow(
+		"SELECT title, strict FROM contracts WHERE id = ?", contractID,
+	).Scan(&title, &strict); err != nil {
+		writeError(w, http.StatusInternalServerError, "取消分享失败")
+		return
+	}
+	var removed string
+	if err := db.QueryRow("SELECT account FROM users WHERE id = ?", userID).Scan(&removed); err != nil {
+		removed = "好友"
+	}
+
 	if _, err := db.Exec(
 		"DELETE FROM contract_shares WHERE contract_id = ? AND user_id = ?",
 		contractID, userID,
 	); err != nil {
 		writeError(w, http.StatusInternalServerError, "取消分享失败")
 		return
+	}
+	if strict == 1 {
+		notifyRuleChange(contractID, me, currentAuth(r).Account, title,
+			fmt.Sprintf("把 %s 移出监督者", removed))
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

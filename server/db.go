@@ -78,6 +78,14 @@ func migrate() error {
 		"ALTER TABLE users ADD COLUMN password_hash VARCHAR(255) NOT NULL DEFAULT '' AFTER account"); err != nil {
 		return err
 	}
+	if err := ensureColumn("contracts", "strict",
+		"ALTER TABLE contracts ADD COLUMN strict TINYINT(1) NOT NULL DEFAULT 0 AFTER status"); err != nil {
+		return err
+	}
+	if err := ensureColumn("contracts", "extended_due_date",
+		"ALTER TABLE contracts ADD COLUMN extended_due_date DATE NULL AFTER strict"); err != nil {
+		return err
+	}
 	return ensureIndex("users", "uk_account",
 		"ALTER TABLE users ADD UNIQUE KEY uk_account (account)")
 }

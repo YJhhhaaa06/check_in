@@ -128,3 +128,43 @@ func notifySupervisors(contractID, actorID int64, actorAccount, title string, to
 		createNotification(userID, "contract_settled", actorID, contractID, body)
 	}
 }
+
+func insertContractEvent(contractID int64, eventType, dedupeKey, detail string) {
+	var key any
+	if dedupeKey != "" {
+		key = dedupeKey
+	}
+	if _, err := db.Exec(
+		"INSERT INTO contract_events (contract_id, type, dedupe_key, detail) VALUES (?, ?, ?, ?)",
+		contractID, eventType, key, detail,
+	); err != nil {
+		log.Printf("写入合约事件失败: %v", err)
+	}
+}
+
+func notifyRuleChange(contractID, actorID int64, actorAccount, contractTitle, detail string) {
+	insertContractEvent(contractID, "rule_changed", "", detail)
+	actor := actorAccount
+	if actor == "" {
+		actor = "对方"
+	}
+	notifyContractSupervisors(contractID, actorID, "contract_rule_changed",
+		fmt.Sprintf("%s 修改了合约「%s」：%s", actor, contractTitle, detail))
+}
+
+func notifyContractSupervisors(contractID, actorID int64, kind, body string) {
+	rows, err := db.Query("SELECT user_id FROM contract_shares WHERE contract_id = ?", contractID)
+	if err != nil {
+		log.Printf("读取监督者失败: %v", err)
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var userID int64
+		if err := rows.Scan(&userID); err != nil {
+			log.Printf("读取监督者失败: %v", err)
+			return
+		}
+		createNotification(userID, kind, actorID, contractID, body)
+	}
+}

@@ -11,6 +11,7 @@ func main() {
 	if err := initDB(); err != nil {
 		log.Fatalf("初始化数据库失败: %v", err)
 	}
+	go startMilestoneLoop()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", handleHealth)
@@ -30,6 +31,9 @@ func main() {
 	mux.Handle("GET /api/contracts", withUser(http.HandlerFunc(handleListContracts)))
 	mux.Handle("POST /api/contracts", withUser(http.HandlerFunc(handleCreateContract)))
 	mux.Handle("GET /api/contracts/{id}", withUser(http.HandlerFunc(handleGetContract)))
+	mux.Handle("PATCH /api/contracts/{id}", withUser(http.HandlerFunc(handleUpdateContract)))
+	mux.Handle("POST /api/contracts/{id}/strict", withUser(http.HandlerFunc(handleSetStrict)))
+	mux.Handle("POST /api/contracts/{id}/extension", withUser(http.HandlerFunc(handleUseExtension)))
 	mux.Handle("POST /api/contracts/{id}/checkin", withUser(http.HandlerFunc(handleCheckin)))
 	mux.Handle("POST /api/contracts/{id}/settlement", withUser(http.HandlerFunc(handleSettlement)))
 	mux.Handle("GET /api/contracts/{id}/settlement", withUser(http.HandlerFunc(handleGetSettlement)))

@@ -26,14 +26,18 @@ func todayDate() time.Time {
 // ---------- 合约视图 ----------
 
 type contractRow struct {
-	ID            int64  `json:"id"`
-	Title         string `json:"title"`
-	MonthlyBudget int64  `json:"monthlyBudget"` // 分
-	PeriodDays    int    `json:"periodDays"`
-	StartDate     string `json:"startDate"`
-	InitialQuota  int64  `json:"initialQuota"` // 分
-	DailyUnlock   int64  `json:"dailyUnlock"`  // 分
-	Status        string `json:"status"`
+	ID              int64  `json:"id"`
+	Title           string `json:"title"`
+	MonthlyBudget   int64  `json:"monthlyBudget"` // 分
+	PeriodDays      int    `json:"periodDays"`
+	StartDate       string `json:"startDate"`
+	InitialQuota    int64  `json:"initialQuota"` // 分
+	DailyUnlock     int64  `json:"dailyUnlock"`  // 分
+	Status          string `json:"status"`
+	Strict          bool   `json:"strict"`
+	Deadline        string `json:"deadline"`
+	ExtensionUsed   bool   `json:"extensionUsed"`
+	SubmissionState string `json:"submissionState"`
 }
 
 type dayCell struct {
@@ -57,15 +61,27 @@ type contractView struct {
 func loadContractView(userID, contractID int64) (*contractView, error) {
 	var c contractRow
 	var start time.Time
+	var strict int
+	var extended sql.NullTime
 	err := db.QueryRow(
-		`SELECT id, title, monthly_budget, period_days, start_date, initial_quota, daily_unlock, status
+		`SELECT id, title, monthly_budget, period_days, start_date, initial_quota, daily_unlock,
+		        status, strict, extended_due_date
 		   FROM contracts WHERE id = ? AND user_id = ?`, contractID, userID,
 	).Scan(&c.ID, &c.Title, &c.MonthlyBudget, &c.PeriodDays, &start,
-		&c.InitialQuota, &c.DailyUnlock, &c.Status)
+		&c.InitialQuota, &c.DailyUnlock, &c.Status, &strict, &extended)
 	if err != nil {
 		return nil, err
 	}
 	c.StartDate = start.Format("2006-01-02")
+	c.Strict = strict == 1
+	c.ExtensionUsed = extended.Valid
+
+	endDate := start.AddDate(0, 0, c.PeriodDays-1)
+	dueDate := endDate
+	if extended.Valid {
+		dueDate = extended.Time
+	}
+	c.Deadline = dueDate.Format("2006-01-02")
 
 	checked := map[string]bool{}
 	rows, err := db.Query("SELECT checkin_date FROM checkins WHERE contract_id = ?", contractID)
@@ -86,6 +102,7 @@ func loadContractView(userID, contractID int64) (*contractView, error) {
 
 	q := newQuota(c.MonthlyBudget, c.PeriodDays)
 	today := todayDate()
+	c.SubmissionState = submissionState(c.Status, endDate, dueDate, today)
 
 	cal := make([]dayCell, 0, c.PeriodDays)
 	checkinDays, elapsed, missed := 0, 0, 0
@@ -133,6 +150,7 @@ func handleCreateContract(w http.ResponseWriter, r *http.Request) {
 		MonthlyBudget int64  `json:"monthlyBudget"` // 分
 		PeriodDays    int    `json:"periodDays"`
 		StartDate     string `json:"startDate"`
+		Strict        bool   `json:"strict"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "请求格式错误")
@@ -160,10 +178,10 @@ func handleCreateContract(w http.ResponseWriter, r *http.Request) {
 
 	q := newQuota(req.MonthlyBudget, req.PeriodDays)
 	res, err := db.Exec(
-		`INSERT INTO contracts (user_id, title, monthly_budget, period_days, start_date, initial_quota, daily_unlock)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO contracts (user_id, title, monthly_budget, period_days, start_date, initial_quota, daily_unlock, strict)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		currentUser(r), req.Title, req.MonthlyBudget, req.PeriodDays,
-		start.Format("2006-01-02"), q.Initial, q.Daily,
+		start.Format("2006-01-02"), q.Initial, q.Daily, req.Strict,
 	)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "创建合约失败")
