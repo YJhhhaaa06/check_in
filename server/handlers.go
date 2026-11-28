@@ -1,11 +1,8 @@
 package main
 
 import (
-	"context"
-	"crypto/rand"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -24,68 +21,6 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 func todayDate() time.Time {
 	now := time.Now()
 	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-}
-
-// ---------- 身份 ----------
-
-type ctxKey struct{}
-
-var userKey ctxKey
-
-func withUser(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id, err := ensureUser(w, r)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "身份初始化失败")
-			return
-		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey, id)))
-	})
-}
-
-func currentUser(r *http.Request) int64 {
-	return r.Context().Value(userKey).(int64)
-}
-
-func ensureUser(w http.ResponseWriter, r *http.Request) (int64, error) {
-	if c, err := r.Cookie("ck_uid"); err == nil && c.Value != "" {
-		var id int64
-		err := db.QueryRow("SELECT id FROM users WHERE owner_key = ?", c.Value).Scan(&id)
-		if err == nil {
-			return id, nil
-		}
-		if err != sql.ErrNoRows {
-			return 0, err
-		}
-	}
-
-	key := newUUID()
-	res, err := db.Exec("INSERT INTO users (owner_key) VALUES (?)", key)
-	if err != nil {
-		return 0, err
-	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return 0, err
-	}
-
-	http.SetCookie(w, &http.Cookie{
-		Name:     "ck_uid",
-		Value:    key,
-		Path:     "/",
-		HttpOnly: true,
-		MaxAge:   3600 * 24 * 365,
-		SameSite: http.SameSiteLaxMode,
-	})
-	return id, nil
-}
-
-func newUUID() string {
-	b := make([]byte, 16)
-	_, _ = rand.Read(b)
-	b[6] = (b[6] & 0x0f) | 0x40
-	b[8] = (b[8] & 0x3f) | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
 // ---------- 合约视图 ----------
@@ -354,14 +289,14 @@ func handleCheckin(w http.ResponseWriter, r *http.Request) {
 // ---------- 对账 ----------
 
 type settlementResult struct {
-	TotalSpent     int64 `json:"totalSpent"` // 分
-	Unlocked       int64 `json:"unlocked"`   // 分
-	Over           int64 `json:"over"`       // 分
-	CompletionRate int   `json:"completionRate"`
-	CheckinDays    int   `json:"checkinDays"`
-	Elapsed        int   `json:"elapsed"`
+	TotalSpent     int64  `json:"totalSpent"` // 分
+	Unlocked       int64  `json:"unlocked"`   // 分
+	Over           int64  `json:"over"`       // 分
+	CompletionRate int    `json:"completionRate"`
+	CheckinDays    int    `json:"checkinDays"`
+	Elapsed        int    `json:"elapsed"`
 	Verdict        string `json:"verdict"`
-	Threshold      int   `json:"threshold"`
+	Threshold      int    `json:"threshold"`
 }
 
 // handleSettlement 接收客户端聚合后的日总额，做月末对账。

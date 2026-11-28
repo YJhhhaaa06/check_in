@@ -14,6 +14,11 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", handleHealth)
+	mux.HandleFunc("POST /api/auth/register", handleRegister)
+	mux.HandleFunc("POST /api/auth/login", handleLogin)
+	mux.HandleFunc("POST /api/auth/logout", handleLogout)
+	mux.HandleFunc("GET /api/auth/me", handleMe)
+	mux.Handle("POST /api/auth/password", requireUser(http.HandlerFunc(handleChangePassword)))
 	mux.Handle("GET /api/contracts", withUser(http.HandlerFunc(handleListContracts)))
 	mux.Handle("POST /api/contracts", withUser(http.HandlerFunc(handleCreateContract)))
 	mux.Handle("GET /api/contracts/{id}", withUser(http.HandlerFunc(handleGetContract)))

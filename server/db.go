@@ -61,5 +61,55 @@ func initDB() error {
 	if _, err = db.Exec(schemaSQL); err != nil {
 		return fmt.Errorf("建表: %w", err)
 	}
+	if err = migrate(); err != nil {
+		return fmt.Errorf("迁移: %w", err)
+	}
+	return nil
+}
+
+// migrate 为已有库补齐 schema.sql 新增的列与索引；新库由 schema.sql 直接建好。
+func migrate() error {
+	if err := ensureColumn("users", "account",
+		"ALTER TABLE users ADD COLUMN account VARCHAR(128) NULL "+
+			"COMMENT '邮箱格式的应用内账号，仅用于登录与好友查找' AFTER owner_key"); err != nil {
+		return err
+	}
+	if err := ensureColumn("users", "password_hash",
+		"ALTER TABLE users ADD COLUMN password_hash VARCHAR(255) NOT NULL DEFAULT '' AFTER account"); err != nil {
+		return err
+	}
+	return ensureIndex("users", "uk_account",
+		"ALTER TABLE users ADD UNIQUE KEY uk_account (account)")
+}
+
+func ensureColumn(table, column, ddl string) error {
+	var n int
+	if err := db.QueryRow(
+		`SELECT COUNT(*) FROM information_schema.columns
+		  WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?`,
+		table, column,
+	).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		_, err := db.Exec(ddl)
+		return err
+	}
+	return nil
+}
+
+func ensureIndex(table, index, ddl string) error {
+	var n int
+	if err := db.QueryRow(
+		`SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics
+		  WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ?`,
+		table, index,
+	).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		_, err := db.Exec(ddl)
+		return err
+	}
 	return nil
 }

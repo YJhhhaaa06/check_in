@@ -2,12 +2,28 @@
 
 -- 用户
 CREATE TABLE IF NOT EXISTS users (
+  id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  owner_key     CHAR(36)        NOT NULL COMMENT '客户端 cookie 中的身份标识',
+  account       VARCHAR(128)    NULL COMMENT '邮箱格式的应用内账号，仅用于登录与好友查找',
+  password_hash VARCHAR(255)    NOT NULL DEFAULT '',
+  name          VARCHAR(64)     NOT NULL DEFAULT '',
+  created_at    DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_owner_key (owner_key),
+  UNIQUE KEY uk_account (account)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 登录会话，过期时间统一按 UTC 存取
+CREATE TABLE IF NOT EXISTS sessions (
   id         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  owner_key  CHAR(36)        NOT NULL COMMENT '客户端 cookie 中的身份标识',
-  name       VARCHAR(64)     NOT NULL DEFAULT '',
+  user_id    BIGINT UNSIGNED NOT NULL,
+  token_hash CHAR(64)        NOT NULL COMMENT '会话 token 的 SHA-256 十六进制',
+  expires_at DATETIME        NOT NULL COMMENT 'UTC 时间',
   created_at DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
-  UNIQUE KEY uk_owner_key (owner_key)
+  UNIQUE KEY uk_token_hash (token_hash),
+  KEY idx_user (user_id),
+  KEY idx_expires (expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- 合约
