@@ -22,9 +22,10 @@
 | POST | `/api/friends/invites` | 生成或复用一条 7 天有效的一次性邀请 |
 | GET | `/api/friends/invites/{token}` | 公开读取邀请人与有效期 |
 | POST | `/api/friends/invites/{token}/accept` | 接受邀请，需登录 |
-| GET | `/api/notifications` | 最近 50 条通知 + 未读数 + 待确认数；未确认的 critical 置顶 |
-| POST | `/api/notifications/read` | 批量标记已读，跳过 critical |
-| POST | `/api/notifications/{id}/read` | 确认单条，critical 只能这样清掉 |
+| GET | `/api/messages` | 会话列表：每个往来对象一个会话 + 未读会话数 / 待确认数 |
+| GET | `/api/messages/{peerId}` | 会话详情：消息按自然日分组，附当天的规则改动汇总 |
+| POST | `/api/messages/{peerId}/read` | 打开会话，普通消息标已读，跳过 critical |
+| POST | `/api/notifications/{id}/read` | 确认单条 critical |
 | GET | `/api/contracts` | 我的合约，按起始日倒序；不含 archived |
 | POST | `/api/contracts` | 创建合约（合约名 / 初始额度 / 周期 / 起始日 / 严格 / 目标列表） |
 | GET | `/api/contracts/{id}` | 合约详情（目标、日历、额度、提交状态） |
@@ -57,11 +58,18 @@
 - `POST /api/contracts/{id}/settlement`：`{dailyTotals: [{date, amount}]}`；只统计周期内的正数金额
 - `PUT /api/budget`：`{monthlyBudget}`；不能低于已承诺月份的占用
 
-## 通知
+## 消息
 
-`GET /api/notifications` 返回 `{items, unreadCount, criticalUnread}`，单条形如
-`{id, type, severity, body, contractId, itemCount, createdAt, read}`。
+`GET /api/messages` 返回 `{threads, unreadThreads, criticalUnread}`，每个会话形如
+`{peerId, peerAccount, peerName, preview, previewSeverity, previewAt, unread, criticalUnread}`。
+`peerId = 0` 是「系统通知」。
+
+`GET /api/messages/{peerId}` 返回 `{peerId, peerAccount, peerName, criticalUnread, days}`，
+`days` 形如 `{day, summary, items}`：`summary` 只统计当天的规则改动，`items` 是逐条消息
+`{id, type, severity, body, contractId, createdAt, read}`。
 
 - `severity` 三档：`critical`（未提交违约、对账非通过、退出严格模式、移出监督者）、`warn`（D+3 逾期、D+7 未提交）、`info`（其余）。
-- 未确认的 `critical` 不参与批量已读，只能通过 `POST /api/notifications/{id}/read` 逐条确认；徽标底色随之加深。
-- 同一天、同一合约的改名 / 加目标 / 改额度 / 删目标会合并成一条：`itemCount` 是合并次数，`body` 第一行是分类计数，第二行是最近一次的可对照数字。合并行被读过之后再有新改动会重新变未读。
+- 打开会话即把该会话的普通消息标为已读；`critical` 只能通过 `POST /api/notifications/{id}/read` 逐条确认。
+- 会话长度取决于有往来的对象数，与事件条数无关：被监督者怎么改规则，会话列表都只有一行。规则改动在会话内仍逐条展示，同一天的那几条前面加一行「改了 N 处」的汇总。
+- 徽标用 `unreadThreads`（未读会话数），不是未读消息数。
+- 会话详情只取最近 100 条，暂无分页。
