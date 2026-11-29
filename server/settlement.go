@@ -126,7 +126,8 @@ func handleSettlement(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if prevErr == sql.ErrNoRows || prevTotal != total || prevVerdict != verdict {
-		notifySupervisors(id, currentUser(r), currentAuth(r).Account, view.Title, total, verdict)
+		notifySupervisors(id, currentUser(r), currentAuth(r).Account, view.Title, total, verdict,
+			latestPledgeImageVersion(id))
 	}
 
 	writeJSON(w, http.StatusOK, settlementResult{

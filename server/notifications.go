@@ -28,13 +28,14 @@ var ruleKinds = []struct{ key, label string }{
 }
 
 type messageView struct {
-	ID         int64  `json:"id"`
-	Type       string `json:"type"`
-	Severity   string `json:"severity"`
-	Body       string `json:"body"`
-	ContractID int64  `json:"contractId,omitempty"`
-	CreatedAt  int64  `json:"createdAt"`
-	Read       bool   `json:"read"`
+	ID            int64  `json:"id"`
+	Type          string `json:"type"`
+	Severity      string `json:"severity"`
+	Body          string `json:"body"`
+	ContractID    int64  `json:"contractId,omitempty"`
+	PledgeVersion int    `json:"pledgeVersion,omitempty"`
+	CreatedAt     int64  `json:"createdAt"`
+	Read          bool   `json:"read"`
 }
 
 // messageDay 是同一天的消息，Summary 只统计当天的规则改动。
@@ -71,10 +72,15 @@ type threadDetailView struct {
 
 // createNotification 通知是附属动作，失败只记日志，不影响主流程。
 func createNotification(userID int64, kind, severity string, actorID, contractID int64, body string) {
-	insertNotification(userID, kind, severity, actorID, contractID, "", body)
+	insertNotification(userID, kind, severity, actorID, contractID, "", body, 0)
 }
 
-func insertNotification(userID int64, kind, severity string, actorID, contractID int64, ruleKind, body string) {
+// createNotificationWithPledge 在通知里附带某个版本的承诺资料图片。
+func createNotificationWithPledge(userID int64, kind, severity string, actorID, contractID int64, body string, pledgeVersion int) {
+	insertNotification(userID, kind, severity, actorID, contractID, "", body, pledgeVersion)
+}
+
+func insertNotification(userID int64, kind, severity string, actorID, contractID int64, ruleKind, body string, pledgeVersion int) {
 	var cid any
 	if contractID > 0 {
 		cid = contractID
@@ -83,10 +89,15 @@ func insertNotification(userID int64, kind, severity string, actorID, contractID
 	if ruleKind != "" {
 		rk = ruleKind
 	}
+	var pv any
+	if pledgeVersion > 0 {
+		pv = pledgeVersion
+	}
 	if _, err := db.Exec(
-		`INSERT INTO notifications (user_id, type, severity, actor_id, contract_id, rule_kind, day, body)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		userID, kind, severity, actorID, cid, rk, todayDate().Format("2006-01-02"), body,
+		`INSERT INTO notifications
+		        (user_id, type, severity, actor_id, contract_id, rule_kind, day, pledge_version, body)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		userID, kind, severity, actorID, cid, rk, todayDate().Format("2006-01-02"), pv, body,
 	); err != nil {
 		log.Printf("创建通知失败: %v", err)
 	}
@@ -156,8 +167,9 @@ func handleGetThread(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := db.Query(
-		`SELECT id, type, severity, body, COALESCE(contract_id, 0), COALESCE(rule_kind, ''),
-		        day, CAST(UNIX_TIMESTAMP(created_at) AS SIGNED), (read_at IS NOT NULL)
+		`SELECT id, type, severity, body, COALESCE(contract_id, 0), COALESCE(pledge_version, 0),
+		        COALESCE(rule_kind, ''), day,
+		        CAST(UNIX_TIMESTAMP(created_at) AS SIGNED), (read_at IS NOT NULL)
 		   FROM notifications
 		  WHERE user_id = ? AND actor_id = ?
 		  ORDER BY id DESC
@@ -184,7 +196,7 @@ func handleGetThread(w http.ResponseWriter, r *http.Request) {
 		var day time.Time
 		var read int
 		if err := rows.Scan(
-			&m.ID, &m.Type, &m.Severity, &m.Body, &m.ContractID,
+			&m.ID, &m.Type, &m.Severity, &m.Body, &m.ContractID, &m.PledgeVersion,
 			&kind, &day, &m.CreatedAt, &read,
 		); err != nil {
 			writeError(w, http.StatusInternalServerError, "读取会话失败")
@@ -301,7 +313,7 @@ func moneyText(cents int64) string {
 }
 
 // notifySupervisors 把对账结果发给当前合约的所有好友监督者，判定非通过算 critical。
-func notifySupervisors(contractID, actorID int64, actorAccount, title string, total int64, verdict string) {
+func notifySupervisors(contractID, actorID int64, actorAccount, title string, total int64, verdict string, pledgeVersion int) {
 	rows, err := db.Query("SELECT user_id FROM contract_shares WHERE contract_id = ?", contractID)
 	if err != nil {
 		log.Printf("读取监督者失败: %v", err)
@@ -323,7 +335,7 @@ func notifySupervisors(contractID, actorID int64, actorAccount, title string, to
 			log.Printf("读取监督者失败: %v", err)
 			return
 		}
-		createNotification(userID, "contract_settled", severity, actorID, contractID, body)
+		createNotificationWithPledge(userID, "contract_settled", severity, actorID, contractID, body, pledgeVersion)
 	}
 }
 
@@ -365,18 +377,18 @@ func notifyRule(contractID, actorID int64, actorAccount, kind, detail string) {
 			log.Printf("读取监督者失败: %v", err)
 			return
 		}
-		insertNotification(userID, "contract_rule_changed", severityInfo, actorID, contractID, kind, body)
+		insertNotification(userID, "contract_rule_changed", severityInfo, actorID, contractID, kind, body, 0)
 	}
 }
 
 // notifyRuleChange 推送不参与每日汇总的规则变更，如监督者增减、开关严格模式。
-func notifyRuleChange(contractID, actorID int64, actorAccount, contractTitle, detail, severity string) {
+func notifyRuleChange(contractID, actorID int64, actorAccount, contractTitle, detail, severity string, pledgeVersion int) {
 	body := fmt.Sprintf("%s 修改了合约「%s」：%s", actorText(actorAccount), contractTitle, detail)
 	insertContractEvent(contractID, "rule_changed", "", body)
-	notifyContractSupervisors(contractID, actorID, "contract_rule_changed", severity, body)
+	notifyContractSupervisors(contractID, actorID, "contract_rule_changed", severity, body, pledgeVersion)
 }
 
-func notifyContractSupervisors(contractID, actorID int64, kind, severity, body string) {
+func notifyContractSupervisors(contractID, actorID int64, kind, severity, body string, pledgeVersion int) {
 	rows, err := db.Query("SELECT user_id FROM contract_shares WHERE contract_id = ?", contractID)
 	if err != nil {
 		log.Printf("读取监督者失败: %v", err)
@@ -389,6 +401,6 @@ func notifyContractSupervisors(contractID, actorID int64, kind, severity, body s
 			log.Printf("读取监督者失败: %v", err)
 			return
 		}
-		createNotification(userID, kind, severity, actorID, contractID, body)
+		createNotificationWithPledge(userID, kind, severity, actorID, contractID, body, pledgeVersion)
 	}
 }

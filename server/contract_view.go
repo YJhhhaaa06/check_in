@@ -37,21 +37,22 @@ type goalView struct {
 
 type contractView struct {
 	contractRow
-	TotalQuota     int64      `json:"totalQuota"`  // B，分
-	DailyUnlock    int64      `json:"dailyUnlock"` // 今天的每日解锁，分
-	Unlocked       int64      `json:"unlocked"`    // 分
-	Cap            int64      `json:"cap"`         // 分，等于 TotalQuota
-	Lost           int64      `json:"lost"`        // 分
-	Earned         int64      `json:"earned"`      // 分，已过完整天数赚到
-	Possible       int64      `json:"possible"`    // 分，同期应赚到
-	CompletionRate int        `json:"completionRate"`
-	FullDays       int        `json:"fullDays"`
-	Elapsed        int        `json:"elapsed"`
-	FinishedDays   int        `json:"finishedDays"`
-	TodayEarned    int64      `json:"todayEarned"`
-	TodayPossible  int64      `json:"todayPossible"`
-	Goals          []goalView `json:"goals"`
-	Calendar       []dayCell  `json:"calendar"`
+	TotalQuota     int64       `json:"totalQuota"`  // B，分
+	DailyUnlock    int64       `json:"dailyUnlock"` // 今天的每日解锁，分
+	Unlocked       int64       `json:"unlocked"`    // 分
+	Cap            int64       `json:"cap"`         // 分，等于 TotalQuota
+	Lost           int64       `json:"lost"`        // 分
+	Earned         int64       `json:"earned"`      // 分，已过完整天数赚到
+	Possible       int64       `json:"possible"`    // 分，同期应赚到
+	CompletionRate int         `json:"completionRate"`
+	FullDays       int         `json:"fullDays"`
+	Elapsed        int         `json:"elapsed"`
+	FinishedDays   int         `json:"finishedDays"`
+	TodayEarned    int64       `json:"todayEarned"`
+	TodayPossible  int64       `json:"todayPossible"`
+	Goals          []goalView  `json:"goals"`
+	Calendar       []dayCell   `json:"calendar"`
+	Pledge         *pledgeView `json:"pledge,omitempty"`
 }
 
 // buildGoalViews 汇总每个目标今天与明天的状态。按 goal_key 去重，只展示今天或明天仍生效的目标。
@@ -168,6 +169,11 @@ func loadContractView(userID, contractID int64) (*contractView, error) {
 	}
 	list := buildGoalViews(goals, checkins, st, ref, endDate, today)
 
+	pledge, err := loadLatestPledge(contractID)
+	if err != nil {
+		return nil, err
+	}
+
 	return &contractView{
 		contractRow:    c,
 		TotalQuota:     st.TotalQuota,
@@ -183,6 +189,7 @@ func loadContractView(userID, contractID int64) (*contractView, error) {
 		FinishedDays:   st.FinishedDays,
 		TodayEarned:    st.TodayEarned,
 		TodayPossible:  st.TodayPossible,
+		Pledge:         pledgeViewOf(pledge),
 		Goals:          list,
 		Calendar:       st.Calendar,
 	}, nil

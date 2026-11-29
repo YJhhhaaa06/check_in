@@ -92,6 +92,7 @@ type sharedView struct {
 	SubmissionState string      `json:"submissionState"`
 	OwnerAccount    string      `json:"ownerAccount,omitempty"`
 	OwnerName       string      `json:"ownerName,omitempty"`
+	Pledge          *pledgeView `json:"pledge,omitempty"`
 }
 
 // buildSharedView 汇总一份只读合约视图，匿名链接与好友监督共用。
@@ -127,6 +128,7 @@ func buildSharedView(contractID int64) (*sharedView, error) {
 		Strict:          view.Strict,
 		Deadline:        view.Deadline,
 		SubmissionState: view.SubmissionState,
+		Pledge:          view.Pledge,
 	}
 
 	var totalSpent, unlockedAtSettle, over int64
@@ -299,7 +301,7 @@ func handleShareContract(w http.ResponseWriter, r *http.Request) {
 				recipient = "好友"
 			}
 			notifyRuleChange(contractID, me, currentAuth(r).Account, title,
-				fmt.Sprintf("把 %s 加入监督者", recipient), severityInfo)
+				fmt.Sprintf("把 %s 加入监督者", recipient), severityInfo, 0)
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -349,7 +351,7 @@ func handleUnshareContract(w http.ResponseWriter, r *http.Request) {
 	}
 	if strict == 1 {
 		notifyRuleChange(contractID, me, currentAuth(r).Account, title,
-			fmt.Sprintf("把 %s 移出监督者", removed), severityCritical)
+			fmt.Sprintf("把 %s 移出监督者", removed), severityCritical, latestPledgeImageVersion(contractID))
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

@@ -167,6 +167,7 @@ CREATE TABLE IF NOT EXISTS notifications (
   contract_id BIGINT UNSIGNED NULL,
   rule_kind   VARCHAR(24)     NULL COMMENT '规则改动类别，用于当天的改动汇总',
   day         DATE            NOT NULL COMMENT '服务端自然日，会话内按这天分组',
+  pledge_version INT UNSIGNED NULL COMMENT '随消息附带的承诺资料版本，NULL 表示不带',
   body        TEXT            NOT NULL COMMENT '生成时的文案快照',
   read_at     DATETIME        NULL,
   created_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -174,4 +175,16 @@ CREATE TABLE IF NOT EXISTS notifications (
   KEY idx_user_read (user_id, read_at),
   KEY idx_user_id (user_id, id),
   KEY idx_user_actor (user_id, actor_id, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 承诺资料：每次修改追加一版，旧版本永久保留
+CREATE TABLE IF NOT EXISTS contract_pledges (
+  id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  contract_id BIGINT UNSIGNED NOT NULL,
+  version     INT UNSIGNED    NOT NULL,
+  text        TEXT            NOT NULL,
+  image       VARCHAR(128)    NULL COMMENT '本地文件名，空表示没有图片',
+  created_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_contract_version (contract_id, version)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

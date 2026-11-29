@@ -140,13 +140,17 @@ func ensureMilestoneEvent(m milestoneContract, state string) {
 		actor = "对方"
 	}
 	body := fmt.Sprintf("%s 的「%s」%s", actor, m.Title, milestoneSupervisorText(state))
+	pledgeVersion := 0
+	if state == "defaulted" {
+		pledgeVersion = latestPledgeImageVersion(m.ID)
+	}
 	for rows.Next() {
 		var userID int64
 		if err := rows.Scan(&userID); err != nil {
 			log.Printf("读取监督者失败: %v", err)
 			return
 		}
-		createNotification(userID, "contract_"+state, milestoneSeverity(state), 0, m.ID, body)
+		createNotificationWithPledge(userID, "contract_"+state, milestoneSeverity(state), 0, m.ID, body, pledgeVersion)
 	}
 }
 

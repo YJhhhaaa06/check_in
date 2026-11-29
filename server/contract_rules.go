@@ -498,11 +498,11 @@ func handleSetStrict(w http.ResponseWriter, r *http.Request) {
 		if req.Enabled {
 			body := fmt.Sprintf("%s 开启了合约「%s」的严格模式", actor, cur.Title)
 			insertContractEvent(id, "strict_on", "", body)
-			notifyContractSupervisors(id, me, "contract_rule_changed", severityInfo, body)
+			notifyContractSupervisors(id, me, "contract_rule_changed", severityInfo, body, 0)
 		} else {
 			insertContractEvent(id, "strict_exit", "", "退出严格模式")
 			notifyContractSupervisors(id, me, "contract_strict_exit", severityCritical,
-				fmt.Sprintf("%s 退出了合约「%s」的严格模式", actor, cur.Title))
+				fmt.Sprintf("%s 退出了合约「%s」的严格模式", actor, cur.Title), latestPledgeImageVersion(id))
 		}
 	}
 
@@ -559,7 +559,7 @@ func handleUseExtension(w http.ResponseWriter, r *http.Request) {
 	notifyContractSupervisors(id, me, "contract_extended", severityInfo, fmt.Sprintf(
 		"%s 把合约「%s」的提交截止日延期到 %s",
 		actorText(currentAuth(r).Account), cur.Title, deadline.Format("2006-01-02"),
-	))
+	), 0)
 
 	writeContractView(w, me, id)
 }

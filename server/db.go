@@ -179,6 +179,10 @@ func migrateNotifications() error {
 		"ALTER TABLE notifications ADD COLUMN day DATE NULL AFTER rule_kind"); err != nil {
 		return err
 	}
+	if err := ensureColumn("notifications", "pledge_version",
+		"ALTER TABLE notifications ADD COLUMN pledge_version INT UNSIGNED NULL AFTER day"); err != nil {
+		return err
+	}
 	if _, err := db.Exec("UPDATE notifications SET day = DATE(created_at) WHERE day IS NULL"); err != nil {
 		return err
 	}

@@ -28,3 +28,6 @@ Thumbs.db
 # 真实账单等本地数据，绝不入库
 /temp/
 /temp
+
+# 承诺资料图片
+/server/data/
