@@ -28,6 +28,7 @@ const tab = ref<'main' | 'friends' | 'supervised' | 'notifications'>('main')
 const supervisedId = ref<number | null>(null)
 const notifications = ref<NotificationItem[]>([])
 const unread = ref(0)
+const criticalUnread = ref(0)
 const showBudget = ref(false)
 const creating = ref(false)
 const loading = ref(true)
@@ -50,15 +51,18 @@ async function loadNotifications() {
   if (!me.value?.authenticated) {
     notifications.value = []
     unread.value = 0
+    criticalUnread.value = 0
     return
   }
   try {
     const n = await api.listNotifications()
     notifications.value = n.items
     unread.value = n.unreadCount
+    criticalUnread.value = n.criticalUnread
   } catch {
     notifications.value = []
     unread.value = 0
+    criticalUnread.value = 0
   }
 }
 
@@ -68,11 +72,21 @@ async function openNotifications() {
   if (unread.value > 0) {
     try {
       await api.markNotificationsRead()
-      unread.value = 0
     } catch {
       // 保留未读数，下次进入再试
     }
+    // critical 不在批量已读范围内，要重新拉一次才知道徽标还剩几条
+    await loadNotifications()
   }
+}
+
+async function confirmNotification(id: number) {
+  try {
+    await api.markNotificationRead(id)
+  } catch {
+    return
+  }
+  await loadNotifications()
 }
 
 async function load() {
@@ -252,7 +266,8 @@ onMounted(() => {
             通知
             <span
               v-if="unread > 0"
-              class="rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] leading-none text-white"
+              class="rounded-full px-1.5 py-0.5 text-[10px] leading-none text-white"
+              :class="criticalUnread > 0 ? 'bg-red-600' : 'bg-red-500'"
             >
               {{ unread > 99 ? '99+' : unread }}
             </span>
@@ -323,6 +338,7 @@ onMounted(() => {
         :items="notifications"
         @open-friends="tab = 'friends'"
         @open-contract="openContract"
+        @confirm="confirmNotification"
       />
     </div>
 

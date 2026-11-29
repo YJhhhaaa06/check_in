@@ -134,6 +134,7 @@ export interface SupervisedItem {
 export interface NotificationItem {
   id: number
   type: string
+  severity: string
   body: string
   contractId?: number
   createdAt: number
@@ -143,6 +144,7 @@ export interface NotificationItem {
 export interface Notifications {
   items: NotificationItem[]
   unreadCount: number
+  criticalUnread: number
 }
 
 export const api = {
@@ -218,6 +220,9 @@ export const api = {
 
   markNotificationsRead: () =>
     request<{ ok: boolean }>('/api/notifications/read', { method: 'POST' }),
+
+  markNotificationRead: (id: number) =>
+    request<{ ok: boolean }>(`/api/notifications/${id}/read`, { method: 'POST' }),
 
   listContracts: () => request<Contract[]>('/api/contracts'),
 
