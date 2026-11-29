@@ -25,7 +25,7 @@
 | | `supervisors` | 免登录监督链接 token |
 | 打卡与结算 | `checkins` | 唯一键 `(contract_id, goal_key, checkin_date)`；`quota` 是打卡当时的额度快照 |
 | | `settlements` | 每个合约一条，记录总支出、已解锁、完成率、判定 |
-| 通知 | `notifications` | 站内通知，`body` 是生成时的文案快照 |
+| 通知 | `notifications` | 站内通知；`severity` 分 info/warn/critical，规则变更按 `group_key`（合约 + 自然日）合并，`body` 是生成时的文案快照 |
 
 建表与迁移在 `server/schema.sql` 与 `server/db.go`；启动时自动迁移的行为见 [ops.md](ops.md)。
 

@@ -22,8 +22,9 @@
 | POST | `/api/friends/invites` | 生成或复用一条 7 天有效的一次性邀请 |
 | GET | `/api/friends/invites/{token}` | 公开读取邀请人与有效期 |
 | POST | `/api/friends/invites/{token}/accept` | 接受邀请，需登录 |
-| GET | `/api/notifications` | 最近 50 条通知 + 未读数 |
-| POST | `/api/notifications/read` | 全部标记已读 |
+| GET | `/api/notifications` | 最近 50 条通知 + 未读数 + 待确认数；未确认的 critical 置顶 |
+| POST | `/api/notifications/read` | 批量标记已读，跳过 critical |
+| POST | `/api/notifications/{id}/read` | 确认单条，critical 只能这样清掉 |
 | GET | `/api/contracts` | 我的合约，按起始日倒序；不含 archived |
 | POST | `/api/contracts` | 创建合约（合约名 / 初始额度 / 周期 / 起始日 / 严格 / 目标列表） |
 | GET | `/api/contracts/{id}` | 合约详情（目标、日历、额度、提交状态） |
@@ -55,3 +56,12 @@
 - `POST /api/contracts/{id}/checkins`：`{goalKeys: ["..."]}`；只能打卡今天，日期由服务端取
 - `POST /api/contracts/{id}/settlement`：`{dailyTotals: [{date, amount}]}`；只统计周期内的正数金额
 - `PUT /api/budget`：`{monthlyBudget}`；不能低于已承诺月份的占用
+
+## 通知
+
+`GET /api/notifications` 返回 `{items, unreadCount, criticalUnread}`，单条形如
+`{id, type, severity, body, contractId, itemCount, createdAt, read}`。
+
+- `severity` 三档：`critical`（未提交违约、对账非通过、退出严格模式、移出监督者）、`warn`（D+3 逾期、D+7 未提交）、`info`（其余）。
+- 未确认的 `critical` 不参与批量已读，只能通过 `POST /api/notifications/{id}/read` 逐条确认；徽标底色随之加深。
+- 同一天、同一合约的改名 / 加目标 / 改额度 / 删目标会合并成一条：`itemCount` 是合并次数，`body` 第一行是分类计数，第二行是最近一次的可对照数字。合并行被读过之后再有新改动会重新变未读。

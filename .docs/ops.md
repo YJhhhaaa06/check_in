@@ -52,6 +52,7 @@ npm run dev
 | 旧列删除 | `contracts.monthly_budget`、`contracts.daily_unlock` 已删除 |
 | 多合约历史 | 相互重叠的活跃合约只保留最新的一个，其余置为 `archived`（不在列表显示） |
 | 月预算回填 | 从未设置过月预算的用户，按现有合约的月度占用峰值回填 |
+| 通知聚合补列 | `notifications` 增加 `severity` / `group_key` / `item_count` / `counts` / `last_detail`，`body` 扩成 TEXT；首次加 `severity` 时按类型回填一次（历史对账结果无法还原，一律 info） |
 
 ## 部署（未完成）
 
