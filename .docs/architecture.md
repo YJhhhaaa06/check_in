@@ -18,7 +18,7 @@
 | 社交 | `friend_requests` | pending / accepted / declined |
 | | `friendships` | 好友关系，双向各存一行 |
 | | `friend_invites` | 一次性邀请链接，7 天有效 |
-| 合约 | `contracts` | 合约名、周期、起始日、初始额度、状态、严格模式、延期截止日 |
+| 合约 | `contracts` | 合约名、周期、起始日、初始额度、状态、严格模式、延期截止日、和平退出日 `abandoned_on` |
 | | `contract_goals` | 目标版本表，同一 `goal_key` 的多行是历史版本，生效区间不重叠 |
 | | `contract_events` | 里程碑去重 + 规则变更记录 |
 | | `contract_shares` | 分享给好友的只读监督关系 |
@@ -41,6 +41,9 @@
 | 断签损失 | 已过完整天数里 `max(应解锁 − 实际解锁, 0)` 的累计 |
 | 完成率 | 已赚到 ÷ 应赚到，只统计已过完整天数；还没有完整日时按 100 |
 | 月度占用 | 初始额度只计入起始日所在月，其余按当月每日额度之和累计 |
+| 有效周期 | 正常合约到周期结束日；已和平退出的合约截到 `abandoned_on` |
+
+和平退出后，日历、总额度、完成率、重叠校验与月度占用都按有效周期计算；未来天数不再计入，历史天数不追溯。
 
 纯函数在 `server/quota.go`：`computeStats` 把周期按天展开，所有数字都可随时重算。
 
@@ -78,6 +81,7 @@
 | `defaulted` | 截止日起 14 天及以上 |
 
 - 延期权只有一次，`extended_due_date = 当天 + 7`，只改变提交截止日，不改周期结束日。
+- 和平退出的合约状态保持 `abandoned`；最终对账从退出次日开放，只统计起始日至退出日，结果写入 `settlements`，状态不会改成 `settled`。
 - 里程碑由 `startMilestoneLoop` 定时扫描（默认 5 分钟，启动先扫一次），按 `contract_events` 的 `dedupe_key` 去重。
 - `missing` 不等于违约；只有提交账单后才会产生超支 / 完成率判定。
 
@@ -103,8 +107,8 @@
 | `server/contract_view.go` | 合约视图组装（目标今天 / 明天状态、日历、额度汇总） |
 | `server/contracts.go` | 合约创建 / 列表 / 详情、目标输入校验、周期重叠校验 |
 | `server/checkins.go` | 逐目标打卡与撤销 |
-| `server/settlement.go` | 合约级对账与最近结算读取 |
-| `server/contract_rules.go` | 改合约名、目标增删改、严格模式、延期 |
+| `server/settlement.go` | 合约级对账与最近结算读取（含和平退出的最终对账） |
+| `server/contract_rules.go` | 改合约名、目标增删改、严格模式、和平退出、延期 |
 | `server/budget.go` | 月预算与自然月上限校验 |
 | `server/shares.go` | 监督链接、合约分享、我监督的与只读视图 |
 | `server/notifications.go` | 站内通知与规则变更文案 |

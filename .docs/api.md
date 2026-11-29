@@ -39,9 +39,10 @@
 | DELETE | `/api/contracts/{id}/goals/{key}` | 删目标，明日起生效 |
 | POST | `/api/contracts/{id}/checkins` | 批量勾选今天的目标 |
 | DELETE | `/api/contracts/{id}/checkins/{key}` | 撤销今天某个目标的打卡 |
-| POST | `/api/contracts/{id}/strict` | 开启 / 退出严格模式 |
+| POST | `/api/contracts/{id}/strict` | 开启严格模式；不能直接关闭，关闭只能走和平退出 |
+| POST | `/api/contracts/{id}/abandon` | 和平退出：今天仍是最后一天，明天起终止；通知监督者，不推送承诺资料 |
 | POST | `/api/contracts/{id}/extension` | 使用一次延期，截止日 = 当天 + 7 |
-| POST | `/api/contracts/{id}/settlement` | 提交日总额并结算 |
+| POST | `/api/contracts/{id}/settlement` | 提交日总额并结算；和平退出只算到退出日，退出次日才可提交最终对账 |
 | GET | `/api/contracts/{id}/settlement` | 读取最近结算 |
 | POST | `/api/contracts/{id}/supervisor` | 生成或复用免登录监督链接 |
 | GET | `/api/contracts/{id}/shares` | 好友及分享状态，仅所有者 |
@@ -59,6 +60,7 @@
 
 - `POST /api/contracts`：`{title, initialQuota, periodDays, startDate, strict, goals:[{name, dailyQuota}]}`
 - `POST /api/contracts/{id}/checkins`：`{goalKeys: ["..."]}`；只能打卡今天，日期由服务端取
+- `POST /api/contracts/{id}/abandon`：`{reason}`；原因可空（默认「因为各种原因，我不玩了」），不超过 200 字
 - `POST /api/contracts/{id}/settlement`：`{dailyTotals: [{date, amount}]}`；只统计周期内的正数金额
 - `PUT /api/budget`：`{monthlyBudget}`；不能低于已承诺月份的占用
 
@@ -72,12 +74,24 @@
 `days` 形如 `{day, summary, items}`：`summary` 只统计当天的规则改动，`items` 是逐条消息
 `{id, type, severity, body, contractId, createdAt, read}`。
 
-- `severity` 三档：`critical`（未提交违约、对账非通过、退出严格模式、移出监督者、严格模式下修改承诺资料、被移出监督者本人的通知）、`warn`（D+3 逾期、D+7 未提交）、`info`（其余）。
+- `severity` 三档：`critical`（未提交违约、对账非通过、移出监督者、严格模式下修改承诺资料、和平退出、被移出监督者本人的通知）、`warn`（D+3 逾期、D+7 未提交）、`info`（其余）。
+- 和平退出发 `contract_abandoned`，不带承诺资料；旧的 `contract_strict_exit` 不再产生，只保留历史消息。
 - 打开会话即把该会话的普通消息标为已读；`critical` 只能通过 `POST /api/notifications/{id}/read` 逐条确认。
 - 严格模式下移除监督者会发两条消息：剩余监督者收到「把 X 移出监督者」，被移除者本人收到 `contract_supervisor_removed`；两条都附当时的承诺图片。被移除者已失去合约访问权，消息里的合约入口不可点，但图片仍可按通知 ID 查看。
 - 会话长度取决于有往来的对象数，与事件条数无关：被监督者怎么改规则，会话列表都只有一行。规则改动在会话内仍逐条展示，同一天的那几条前面加一行「改了 N 处」的汇总。
 - 徽标用 `unreadThreads`（未读会话数），不是未读消息数。
 - 会话详情只取最近 100 条，暂无分页。
+
+## 和平退出
+
+`POST /api/contracts/{id}/abandon`，入参 `{reason}`。
+
+- 合约进入 `abandoned`，`abandonedOn` 记录退出日；今天仍是最后一天，明天起终止，不能恢复。
+- 退出当天仍可打卡 / 撤销；历史日历、完成率、断签损失、已解锁额度冻结，不追溯、不倒扣。
+- 所有当前监督者收到 `contract_abandoned` critical 通知，必须逐条确认；通知写退出原因，不带承诺资料。
+- 监督者保留只读访问；`GET /api/supervised/{id}` 不再返回 `pledge`，改为 `pledgeWithdrawn: true`；所有者仍能看到自己的资料。
+- 退出后不能增删目标、改额度、改合约名、改承诺资料、增删监督者、延期；严格模式不能直接关闭，唯一出口就是和平退出。
+- 最终对账从退出次日开放；只统计「起始日 → 退出日」，状态仍保持 `abandoned`，返回 `settled: true` / `verdict`。
 
 ## 承诺资料
 
@@ -85,5 +99,6 @@
 旧版本永久保留，`GET /api/contracts/{id}` 与监督视图都带 `pledge: {version, text, hasImage, updatedAt}`。
 
 - 首次填写不推送；之后在严格模式下修改算 `critical`，消息正文带上修改前的文字，`pledgeVersion` 指向修改前那一版（有图时才有值）。
+- 和平退出后，监督者页不再返回当前 `pledge`；已送达消息里的图片仍按通知收件人鉴权，不追回。
 - 违约、退出严格模式、移出监督者的消息会附带当时的**最新一版**承诺图片，同样用 `pledgeVersion`；移除监督者时，被移除者本人和剩余监督者各收到一条。
 - 图片不放静态目录，只走三个鉴权路由：合约图片按 session 判断是否为所有者或已分享监督者，免登录链接按 token 绑定合约，消息里的图片按通知收件人鉴权。
