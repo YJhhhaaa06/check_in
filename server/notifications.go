@@ -1,13 +1,12 @@
 package main
 
 import (
-	"database/sql"
-	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -16,8 +15,11 @@ const (
 	severityCritical = "critical"
 )
 
-// ruleKinds 是参与合并的四类高频改动，顺序即摘要里的展示顺序。
-// 加目标与提额度同样会解锁更多可花金额，所以只按频次合并，不按方向筛。
+// systemPeerID 是「系统通知」这个会话的 actor_id。
+const systemPeerID = 0
+
+// ruleKinds 是参与每日汇总的规则改动，顺序即汇总里的展示顺序。
+// 加目标与提额度同样会解锁更多可花金额，所以只按频次汇总，不按方向筛。
 var ruleKinds = []struct{ key, label string }{
 	{"delete_goal", "删目标"},
 	{"add_goal", "加目标"},
@@ -25,7 +27,7 @@ var ruleKinds = []struct{ key, label string }{
 	{"rename", "改名"},
 }
 
-type notificationView struct {
+type messageView struct {
 	ID         int64  `json:"id"`
 	Type       string `json:"type"`
 	Severity   string `json:"severity"`
@@ -35,81 +37,208 @@ type notificationView struct {
 	Read       bool   `json:"read"`
 }
 
-type notificationsView struct {
-	Items          []notificationView `json:"items"`
-	UnreadCount    int                `json:"unreadCount"`
-	CriticalUnread int                `json:"criticalUnread"`
+// messageDay 是同一天的消息，Summary 只统计当天的规则改动。
+type messageDay struct {
+	Day     string        `json:"day"`
+	Summary string        `json:"summary,omitempty"`
+	Items   []messageView `json:"items"`
+}
+
+type threadView struct {
+	PeerID          int64  `json:"peerId"`
+	PeerAccount     string `json:"peerAccount"`
+	PeerName        string `json:"peerName"`
+	Preview         string `json:"preview"`
+	PreviewSeverity string `json:"previewSeverity"`
+	PreviewAt       int64  `json:"previewAt"`
+	Unread          int    `json:"unread"`
+	CriticalUnread  int    `json:"criticalUnread"`
+}
+
+type threadsView struct {
+	Threads        []threadView `json:"threads"`
+	UnreadThreads  int          `json:"unreadThreads"`
+	CriticalUnread int          `json:"criticalUnread"`
+}
+
+type threadDetailView struct {
+	PeerID         int64        `json:"peerId"`
+	PeerAccount    string       `json:"peerAccount"`
+	PeerName       string       `json:"peerName"`
+	CriticalUnread int          `json:"criticalUnread"`
+	Days           []messageDay `json:"days"`
 }
 
 // createNotification 通知是附属动作，失败只记日志，不影响主流程。
 func createNotification(userID int64, kind, severity string, actorID, contractID int64, body string) {
+	insertNotification(userID, kind, severity, actorID, contractID, "", body)
+}
+
+func insertNotification(userID int64, kind, severity string, actorID, contractID int64, ruleKind, body string) {
 	var cid any
 	if contractID > 0 {
 		cid = contractID
 	}
+	var rk any
+	if ruleKind != "" {
+		rk = ruleKind
+	}
 	if _, err := db.Exec(
-		`INSERT INTO notifications (user_id, type, severity, actor_id, contract_id, body)
-		 VALUES (?, ?, ?, ?, ?, ?)`,
-		userID, kind, severity, actorID, cid, body,
+		`INSERT INTO notifications (user_id, type, severity, actor_id, contract_id, rule_kind, day, body)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		userID, kind, severity, actorID, cid, rk, todayDate().Format("2006-01-02"), body,
 	); err != nil {
 		log.Printf("创建通知失败: %v", err)
 	}
 }
 
-// handleListNotifications 未确认的 critical 置顶，其次按时间倒序。
-func handleListNotifications(w http.ResponseWriter, r *http.Request) {
+// handleListThreads 每个 actor 一个会话：长度取决于有往来的对象数，而不是事件数。
+func handleListThreads(w http.ResponseWriter, r *http.Request) {
 	me := currentUser(r)
 	rows, err := db.Query(
-		`SELECT id, type, severity, body, COALESCE(contract_id, 0),
-		        CAST(UNIX_TIMESTAMP(created_at) AS SIGNED), (read_at IS NOT NULL)
-		   FROM notifications
-		  WHERE user_id = ?
-		  ORDER BY (severity = 'critical' AND read_at IS NULL) DESC, id DESC
-		  LIMIT 50`, me,
+		`WITH ranked AS (
+		     SELECT id, actor_id, body, severity, created_at,
+		            CAST(SUM(CASE WHEN read_at IS NULL THEN 1 ELSE 0 END)
+		                 OVER (PARTITION BY actor_id) AS SIGNED) AS unread,
+		            CAST(SUM(CASE WHEN read_at IS NULL AND severity = 'critical' THEN 1 ELSE 0 END)
+		                 OVER (PARTITION BY actor_id) AS SIGNED) AS critical_unread,
+		            ROW_NUMBER() OVER (PARTITION BY actor_id ORDER BY id DESC) AS rn
+		       FROM notifications
+		      WHERE user_id = ?
+		 )
+		 SELECT r.actor_id, COALESCE(u.account, ''), COALESCE(u.name, ''),
+		        r.body, r.severity, CAST(UNIX_TIMESTAMP(r.created_at) AS SIGNED),
+		        r.unread, r.critical_unread
+		   FROM ranked r
+		   LEFT JOIN users u ON u.id = r.actor_id
+		  WHERE r.rn = 1
+		  ORDER BY r.id DESC`, me,
 	)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "读取通知失败")
+		writeError(w, http.StatusInternalServerError, "读取会话失败")
 		return
 	}
 	defer rows.Close()
 
-	items := make([]notificationView, 0)
+	out := threadsView{Threads: make([]threadView, 0)}
 	for rows.Next() {
-		var v notificationView
-		var read int
+		var t threadView
 		if err := rows.Scan(
-			&v.ID, &v.Type, &v.Severity, &v.Body, &v.ContractID, &v.CreatedAt, &read,
+			&t.PeerID, &t.PeerAccount, &t.PeerName, &t.Preview,
+			&t.PreviewSeverity, &t.PreviewAt, &t.Unread, &t.CriticalUnread,
 		); err != nil {
-			writeError(w, http.StatusInternalServerError, "读取通知失败")
+			writeError(w, http.StatusInternalServerError, "读取会话失败")
 			return
 		}
-		v.Read = read == 1
-		items = append(items, v)
+		if t.PeerID == systemPeerID {
+			t.PeerName = "系统通知"
+		}
+		if t.Unread > 0 {
+			out.UnreadThreads++
+		}
+		out.CriticalUnread += t.CriticalUnread
+		out.Threads = append(out.Threads, t)
 	}
 	if err := rows.Err(); err != nil {
-		writeError(w, http.StatusInternalServerError, "读取通知失败")
+		writeError(w, http.StatusInternalServerError, "读取会话失败")
 		return
 	}
-
-	var unread, critical int
-	if err := db.QueryRow(
-		`SELECT COUNT(*), COALESCE(SUM(severity = 'critical'), 0)
-		   FROM notifications WHERE user_id = ? AND read_at IS NULL`, me,
-	).Scan(&unread, &critical); err != nil {
-		writeError(w, http.StatusInternalServerError, "读取通知失败")
-		return
-	}
-	writeJSON(w, http.StatusOK, notificationsView{
-		Items: items, UnreadCount: unread, CriticalUnread: critical,
-	})
+	writeJSON(w, http.StatusOK, out)
 }
 
-// handleMarkNotificationsRead 批量已读跳过 critical：违约与逃逸动作必须逐条确认。
-func handleMarkNotificationsRead(w http.ResponseWriter, r *http.Request) {
+// handleGetThread 返回一个会话的消息，按自然日分组并附上当天的规则改动汇总。
+func handleGetThread(w http.ResponseWriter, r *http.Request) {
+	me := currentUser(r)
+	peerID, err := strconv.ParseInt(r.PathValue("peerId"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "会话 ID 无效")
+		return
+	}
+
+	rows, err := db.Query(
+		`SELECT id, type, severity, body, COALESCE(contract_id, 0), COALESCE(rule_kind, ''),
+		        day, CAST(UNIX_TIMESTAMP(created_at) AS SIGNED), (read_at IS NOT NULL)
+		   FROM notifications
+		  WHERE user_id = ? AND actor_id = ?
+		  ORDER BY id DESC
+		  LIMIT 100`, me, peerID,
+	)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取会话失败")
+		return
+	}
+	defer rows.Close()
+
+	type bucket struct {
+		day    string
+		counts map[string]int
+		items  []messageView
+	}
+	buckets := make([]*bucket, 0)
+	byDay := make(map[string]*bucket)
+	critical := 0
+
+	for rows.Next() {
+		var m messageView
+		var kind string
+		var day time.Time
+		var read int
+		if err := rows.Scan(
+			&m.ID, &m.Type, &m.Severity, &m.Body, &m.ContractID,
+			&kind, &day, &m.CreatedAt, &read,
+		); err != nil {
+			writeError(w, http.StatusInternalServerError, "读取会话失败")
+			return
+		}
+		m.Read = read == 1
+		if m.Severity == severityCritical && !m.Read {
+			critical++
+		}
+
+		key := day.Format("2006-01-02")
+		b := byDay[key]
+		if b == nil {
+			b = &bucket{day: key, counts: make(map[string]int)}
+			byDay[key] = b
+			buckets = append(buckets, b)
+		}
+		if kind != "" {
+			b.counts[kind]++
+		}
+		b.items = append(b.items, m)
+	}
+	if err := rows.Err(); err != nil {
+		writeError(w, http.StatusInternalServerError, "读取会话失败")
+		return
+	}
+
+	days := make([]messageDay, 0, len(buckets))
+	for _, b := range buckets {
+		days = append(days, messageDay{Day: b.day, Summary: daySummary(b.counts), Items: b.items})
+	}
+
+	out := threadDetailView{PeerID: peerID, CriticalUnread: critical, Days: days}
+	if peerID == systemPeerID {
+		out.PeerName = "系统通知"
+	} else if err := db.QueryRow(
+		"SELECT COALESCE(account, ''), COALESCE(name, '') FROM users WHERE id = ?", peerID,
+	).Scan(&out.PeerAccount, &out.PeerName); err != nil {
+		log.Printf("读取会话对象失败: %v", err)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// handleReadThread 打开会话即把普通消息标为已读；critical 必须逐条确认。
+func handleReadThread(w http.ResponseWriter, r *http.Request) {
+	peerID, err := strconv.ParseInt(r.PathValue("peerId"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "会话 ID 无效")
+		return
+	}
 	if _, err := db.Exec(
 		`UPDATE notifications SET read_at = UTC_TIMESTAMP()
-		  WHERE user_id = ? AND read_at IS NULL AND severity <> ?`,
-		currentUser(r), severityCritical,
+		  WHERE user_id = ? AND actor_id = ? AND read_at IS NULL AND severity <> ?`,
+		currentUser(r), peerID, severityCritical,
 	); err != nil {
 		writeError(w, http.StatusInternalServerError, "更新通知失败")
 		return
@@ -132,6 +261,24 @@ func handleReadNotification(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// daySummary 汇总当天这个合约被改了多少处，方便监督者在会话里一眼扫过。
+func daySummary(counts map[string]int) string {
+	total := 0
+	for _, n := range counts {
+		total += n
+	}
+	if total == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(ruleKinds))
+	for _, k := range ruleKinds {
+		if n := counts[k.key]; n > 0 {
+			parts = append(parts, fmt.Sprintf("%s %d", k.label, n))
+		}
+	}
+	return fmt.Sprintf("改了 %d 处：%s", total, strings.Join(parts, " · "))
 }
 
 func verdictText(verdict string) string {
@@ -200,11 +347,11 @@ func actorText(account string) string {
 	return account
 }
 
-// notifyRule 记录一次可反复发生的规则改动，并把同一天同一合约的改动合并进一条摘要。
-// detail 只写改动本身（含可对照的数值），不加主语，主语由这里统一补。
+// notifyRule 记录一次规则改动并推送监督者。detail 只写改动本身与可对照的数值，
+// 主语由这里补；rule_kind 用于会话里按天汇总。
 func notifyRule(contractID, actorID int64, actorAccount, kind, detail string) {
-	insertContractEvent(contractID, "rule_changed", "",
-		fmt.Sprintf("%s %s", actorText(actorAccount), detail))
+	body := fmt.Sprintf("%s %s", actorText(actorAccount), detail)
+	insertContractEvent(contractID, "rule_changed", "", body)
 
 	rows, err := db.Query("SELECT user_id FROM contract_shares WHERE contract_id = ?", contractID)
 	if err != nil {
@@ -212,117 +359,17 @@ func notifyRule(contractID, actorID int64, actorAccount, kind, detail string) {
 		return
 	}
 	defer rows.Close()
-
-	groupKey := fmt.Sprintf("rule:%d:%s", contractID, todayDate().Format("2006-01-02"))
 	for rows.Next() {
 		var userID int64
 		if err := rows.Scan(&userID); err != nil {
 			log.Printf("读取监督者失败: %v", err)
 			return
 		}
-		if mergeRuleNotification(userID, actorAccount, kind, detail, groupKey) {
-			continue
-		}
-		createRuleNotification(userID, actorID, contractID, actorAccount, kind, detail, groupKey)
+		insertNotification(userID, "contract_rule_changed", severityInfo, actorID, contractID, kind, body)
 	}
 }
 
-// createRuleNotification 摘要的第一条：带上聚合键，后续改动才能合并进来。
-func createRuleNotification(userID, actorID, contractID int64, actorAccount, kind, detail, groupKey string) {
-	body := fmt.Sprintf("%s %s", actorText(actorAccount), detail)
-	if _, err := db.Exec(
-		`INSERT INTO notifications
-		        (user_id, type, severity, actor_id, contract_id, group_key, item_count, counts, last_detail, body)
-		 VALUES (?, 'contract_rule_changed', ?, ?, ?, ?, 1, ?, ?, ?)`,
-		userID, severityInfo, actorID, contractID, groupKey,
-		encodeCounts(map[string]int{kind: 1}), detail, body,
-	); err != nil {
-		log.Printf("创建通知失败: %v", err)
-	}
-}
-
-// mergeRuleNotification 命中当天的摘要行就合并并重新标未读；返回 false 表示需要新建。
-func mergeRuleNotification(userID int64, actorAccount, kind, detail, groupKey string) bool {
-	tx, err := db.Begin()
-	if err != nil {
-		log.Printf("合并通知失败: %v", err)
-		return false
-	}
-	defer tx.Rollback()
-
-	var id int64
-	var raw string
-	err = tx.QueryRow(
-		`SELECT id, COALESCE(counts, '')
-		   FROM notifications
-		  WHERE user_id = ? AND group_key = ?
-		  ORDER BY id DESC
-		  LIMIT 1
-		    FOR UPDATE`,
-		userID, groupKey,
-	).Scan(&id, &raw)
-	if err == sql.ErrNoRows {
-		return false
-	}
-	if err != nil {
-		log.Printf("合并通知失败: %v", err)
-		return false
-	}
-
-	counts := decodeCounts(raw)
-	counts[kind]++
-	total := 0
-	for _, n := range counts {
-		total += n
-	}
-	if _, err := tx.Exec(
-		`UPDATE notifications
-		    SET body = ?, counts = ?, last_detail = ?, item_count = ?, read_at = NULL
-		  WHERE id = ?`,
-		digestBody(actorAccount, counts, total, detail), encodeCounts(counts), detail, total, id,
-	); err != nil {
-		log.Printf("合并通知失败: %v", err)
-		return false
-	}
-	if err := tx.Commit(); err != nil {
-		log.Printf("合并通知失败: %v", err)
-		return false
-	}
-	return true
-}
-
-// digestBody 先给分类计数看全貌，再给最近一次的可对照数字。
-func digestBody(actorAccount string, counts map[string]int, total int, detail string) string {
-	parts := make([]string, 0, len(ruleKinds))
-	for _, k := range ruleKinds {
-		if n := counts[k.key]; n > 0 {
-			parts = append(parts, fmt.Sprintf("%s %d", k.label, n))
-		}
-	}
-	return fmt.Sprintf("%s 改了 %d 处：%s\n最近：%s",
-		actorText(actorAccount), total, strings.Join(parts, " · "), detail)
-}
-
-func decodeCounts(raw string) map[string]int {
-	counts := make(map[string]int)
-	if raw == "" {
-		return counts
-	}
-	if err := json.Unmarshal([]byte(raw), &counts); err != nil {
-		return make(map[string]int)
-	}
-	return counts
-}
-
-func encodeCounts(counts map[string]int) string {
-	b, err := json.Marshal(counts)
-	if err != nil {
-		return ""
-	}
-	return string(b)
-}
-
-// notifyRuleChange 推送不参与合并的规则变更，如监督者增减、开关严格模式。
+// notifyRuleChange 推送不参与每日汇总的规则变更，如监督者增减、开关严格模式。
 func notifyRuleChange(contractID, actorID int64, actorAccount, contractTitle, detail, severity string) {
 	body := fmt.Sprintf("%s 修改了合约「%s」：%s", actorText(actorAccount), contractTitle, detail)
 	insertContractEvent(contractID, "rule_changed", "", body)

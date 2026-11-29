@@ -158,8 +158,8 @@ func migrateToGoals() error {
 	return dropColumnIfExists("contracts", "daily_unlock")
 }
 
-// migrateNotifications 为通知表补上聚合与严重级别所需的列。
-// severity 只在首次新增时按类型回填：历史对账结果没有单独落库，无法还原，一律算 info。
+// migrateNotifications 为通知表补上会话所需的列：severity、rule_kind 与自然日。
+// severity 只在首次新增时按类型回填；历史对账结果没有单独落库，无法还原，一律算 info。
 func migrateNotifications() error {
 	added := false
 	if ok, err := columnExists("notifications", "severity"); err != nil {
@@ -171,29 +171,35 @@ func migrateNotifications() error {
 		}
 		added = true
 	}
-	if err := ensureColumn("notifications", "group_key",
-		"ALTER TABLE notifications ADD COLUMN group_key VARCHAR(80) NULL AFTER contract_id"); err != nil {
+	if err := ensureColumn("notifications", "rule_kind",
+		"ALTER TABLE notifications ADD COLUMN rule_kind VARCHAR(24) NULL AFTER contract_id"); err != nil {
 		return err
 	}
-	if err := ensureColumn("notifications", "item_count",
-		"ALTER TABLE notifications ADD COLUMN item_count INT UNSIGNED NOT NULL DEFAULT 1 AFTER group_key"); err != nil {
+	if err := ensureColumn("notifications", "day",
+		"ALTER TABLE notifications ADD COLUMN day DATE NULL AFTER rule_kind"); err != nil {
 		return err
 	}
-	if err := ensureColumn("notifications", "counts",
-		"ALTER TABLE notifications ADD COLUMN counts VARCHAR(255) NULL AFTER item_count"); err != nil {
-		return err
-	}
-	if err := ensureColumn("notifications", "last_detail",
-		"ALTER TABLE notifications ADD COLUMN last_detail VARCHAR(512) NULL AFTER counts"); err != nil {
+	if _, err := db.Exec("UPDATE notifications SET day = DATE(created_at) WHERE day IS NULL"); err != nil {
 		return err
 	}
 	if err := widenNotificationBody(); err != nil {
 		return err
 	}
-	if err := ensureIndex("notifications", "idx_user_group",
-		"ALTER TABLE notifications ADD KEY idx_user_group (user_id, group_key)"); err != nil {
+
+	// 上一版按天合并留下的列与索引，改成单条消息 + 会话后不再需要。
+	for _, column := range []string{"group_key", "item_count", "counts", "last_detail"} {
+		if err := dropColumnIfExists("notifications", column); err != nil {
+			return err
+		}
+	}
+	if err := dropIndexIfExists("notifications", "idx_user_group"); err != nil {
 		return err
 	}
+	if err := ensureIndex("notifications", "idx_user_actor",
+		"ALTER TABLE notifications ADD KEY idx_user_actor (user_id, actor_id, id)"); err != nil {
+		return err
+	}
+
 	if !added {
 		return nil
 	}
@@ -206,7 +212,7 @@ func migrateNotifications() error {
 	return err
 }
 
-// widenNotificationBody 把 body 从 VARCHAR(512) 扩成 TEXT，装得下合并后的多行摘要。
+// widenNotificationBody 把 body 从 VARCHAR(512) 扩成 TEXT，规则改动的文案会带完整的前后对照。
 func widenNotificationBody() error {
 	var dataType string
 	if err := db.QueryRow(
