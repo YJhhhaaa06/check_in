@@ -95,6 +95,9 @@ func migrate() error {
 		"ALTER TABLE users ADD UNIQUE KEY uk_account (account)"); err != nil {
 		return err
 	}
+	if err := migrateNotifications(); err != nil {
+		return err
+	}
 	if err := migrateToGoals(); err != nil {
 		return err
 	}
@@ -153,6 +156,70 @@ func migrateToGoals() error {
 		return err
 	}
 	return dropColumnIfExists("contracts", "daily_unlock")
+}
+
+// migrateNotifications 为通知表补上聚合与严重级别所需的列。
+// severity 只在首次新增时按类型回填：历史对账结果没有单独落库，无法还原，一律算 info。
+func migrateNotifications() error {
+	added := false
+	if ok, err := columnExists("notifications", "severity"); err != nil {
+		return err
+	} else if !ok {
+		if err := ensureColumn("notifications", "severity",
+			"ALTER TABLE notifications ADD COLUMN severity VARCHAR(16) NOT NULL DEFAULT 'info' AFTER type"); err != nil {
+			return err
+		}
+		added = true
+	}
+	if err := ensureColumn("notifications", "group_key",
+		"ALTER TABLE notifications ADD COLUMN group_key VARCHAR(80) NULL AFTER contract_id"); err != nil {
+		return err
+	}
+	if err := ensureColumn("notifications", "item_count",
+		"ALTER TABLE notifications ADD COLUMN item_count INT UNSIGNED NOT NULL DEFAULT 1 AFTER group_key"); err != nil {
+		return err
+	}
+	if err := ensureColumn("notifications", "counts",
+		"ALTER TABLE notifications ADD COLUMN counts VARCHAR(255) NULL AFTER item_count"); err != nil {
+		return err
+	}
+	if err := ensureColumn("notifications", "last_detail",
+		"ALTER TABLE notifications ADD COLUMN last_detail VARCHAR(512) NULL AFTER counts"); err != nil {
+		return err
+	}
+	if err := widenNotificationBody(); err != nil {
+		return err
+	}
+	if err := ensureIndex("notifications", "idx_user_group",
+		"ALTER TABLE notifications ADD KEY idx_user_group (user_id, group_key)"); err != nil {
+		return err
+	}
+	if !added {
+		return nil
+	}
+	_, err := db.Exec(
+		`UPDATE notifications SET severity = CASE
+		        WHEN type IN ('contract_defaulted', 'contract_strict_exit') THEN 'critical'
+		        WHEN type IN ('contract_missing', 'contract_overdue') THEN 'warn'
+		        ELSE 'info' END`,
+	)
+	return err
+}
+
+// widenNotificationBody 把 body 从 VARCHAR(512) 扩成 TEXT，装得下合并后的多行摘要。
+func widenNotificationBody() error {
+	var dataType string
+	if err := db.QueryRow(
+		`SELECT DATA_TYPE FROM information_schema.columns
+		  WHERE table_schema = DATABASE() AND table_name = 'notifications' AND column_name = 'body'`,
+	).Scan(&dataType); err != nil {
+		return err
+	}
+	if dataType == "text" {
+		return nil
+	}
+	_, err := db.Exec("ALTER TABLE notifications MODIFY body TEXT NOT NULL COMMENT '生成时的文案快照'")
+	return err
 }
 
 // archiveOverlappingContracts 让历史数据符合「周期不重叠」：被更新合约覆盖的活跃合约改为归档。

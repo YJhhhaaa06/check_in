@@ -161,13 +161,19 @@ CREATE TABLE IF NOT EXISTS supervisors (
 CREATE TABLE IF NOT EXISTS notifications (
   id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   user_id     BIGINT UNSIGNED NOT NULL COMMENT '接收者',
-  type        VARCHAR(32)     NOT NULL COMMENT 'friend_request/friend_accepted/contract_shared/contract_settled',
+  type        VARCHAR(32)     NOT NULL COMMENT 'friend_request/friend_accepted/contract_shared/contract_settled/contract_rule_changed/contract_due 等',
+  severity    VARCHAR(16)     NOT NULL DEFAULT 'info' COMMENT 'info/warn/critical；critical 置顶且需单独确认',
   actor_id    BIGINT UNSIGNED NOT NULL COMMENT '触发者',
   contract_id BIGINT UNSIGNED NULL,
-  body        VARCHAR(512)    NOT NULL COMMENT '生成时的文案快照',
+  group_key   VARCHAR(80)     NULL COMMENT '规则变更聚合桶：rule:合约:自然日，同桶合并成一条',
+  item_count  INT UNSIGNED    NOT NULL DEFAULT 1 COMMENT '桶内已合并的事件数',
+  counts      VARCHAR(255)    NULL COMMENT '桶内各类改动的计数 JSON',
+  last_detail VARCHAR(512)    NULL COMMENT '桶内最近一次改动明细',
+  body        TEXT            NOT NULL COMMENT '生成时的文案快照',
   read_at     DATETIME        NULL,
   created_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   KEY idx_user_read (user_id, read_at),
-  KEY idx_user_id (user_id, id)
+  KEY idx_user_id (user_id, id),
+  KEY idx_user_group (user_id, group_key)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

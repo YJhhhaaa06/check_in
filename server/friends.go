@@ -114,7 +114,7 @@ func handleSendFriendRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	createNotification(
-		target.ID, "friend_request", me, 0,
+		target.ID, "friend_request", severityInfo, me, 0,
 		fmt.Sprintf("%s 请求加你为好友", currentAuth(r).Account),
 	)
 	writeJSON(w, http.StatusCreated, friendRequestView{
@@ -214,7 +214,7 @@ func handleAcceptFriendRequest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	createNotification(
-		fromID, "friend_accepted", me, 0,
+		fromID, "friend_accepted", severityInfo, me, 0,
 		fmt.Sprintf("%s 接受了你的好友申请", currentAuth(r).Account),
 	)
 

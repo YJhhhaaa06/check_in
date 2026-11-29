@@ -86,9 +86,8 @@ func handleUpdateContract(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if cur.Strict {
-			notifyRule(id, me, fmt.Sprintf(
-				"%s 把合约「%s」改名为「%s」",
-				actorText(currentAuth(r).Account), cur.Title, title,
+			notifyRule(id, me, currentAuth(r).Account, "rename", fmt.Sprintf(
+				"把合约「%s」改名为「%s」", cur.Title, title,
 			))
 		}
 	}
@@ -158,9 +157,9 @@ func handleAddGoal(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if cur.Strict {
-		notifyRule(id, me, fmt.Sprintf(
-			"%s 给合约「%s」加了目标「%s」，每天 ¥%s，明天起生效：合约总额度 ¥%s → ¥%s",
-			actorText(currentAuth(r).Account), cur.Title, name, moneyText(req.DailyQuota),
+		notifyRule(id, me, currentAuth(r).Account, "add_goal", fmt.Sprintf(
+			"给合约「%s」加了目标「%s」，每天 ¥%s，明天起生效：合约总额度 ¥%s → ¥%s",
+			cur.Title, name, moneyText(req.DailyQuota),
 			moneyText(totalQuota(cur.InitialQuota, cur.StartDate, cur.end(), goals)),
 			moneyText(totalQuota(cur.InitialQuota, cur.StartDate, cur.end(), next)),
 		))
@@ -244,9 +243,8 @@ func handleUpdateGoal(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if cur.Strict {
-			notifyRule(id, me, fmt.Sprintf(
-				"%s 把合约「%s」的目标「%s」改名为「%s」",
-				actorText(currentAuth(r).Account), cur.Title, oldName, name,
+			notifyRule(id, me, currentAuth(r).Account, "rename", fmt.Sprintf(
+				"把合约「%s」的目标「%s」改名为「%s」", cur.Title, oldName, name,
 			))
 		}
 		writeContractView(w, me, id)
@@ -326,9 +324,9 @@ func handleUpdateGoal(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if cur.Strict {
-		notifyRule(id, me, fmt.Sprintf(
-			"%s 把合约「%s」的「%s」从每天 ¥%s 改成 ¥%s，明天起生效：合约总额度 ¥%s → ¥%s",
-			actorText(currentAuth(r).Account), cur.Title, name,
+		notifyRule(id, me, currentAuth(r).Account, "quota", fmt.Sprintf(
+			"把合约「%s」的「%s」从每天 ¥%s 改成 ¥%s，明天起生效：合约总额度 ¥%s → ¥%s",
+			cur.Title, name,
 			moneyText(oldQuota), moneyText(req.DailyQuota),
 			moneyText(totalQuota(cur.InitialQuota, cur.StartDate, cur.end(), goals)),
 			moneyText(totalQuota(cur.InitialQuota, cur.StartDate, cur.end(), next)),
@@ -418,8 +416,7 @@ func handleDeleteGoal(w http.ResponseWriter, r *http.Request) {
 	if cur.Strict {
 		past := before.GoalPast[key]
 		done := before.GoalDone[key]
-		detail := fmt.Sprintf("%s 删除了合约「%s」的目标「%s」",
-			actorText(currentAuth(r).Account), cur.Title, latest.Name)
+		detail := fmt.Sprintf("删除了合约「%s」的目标「%s」", cur.Title, latest.Name)
 		if past > 0 {
 			detail += fmt.Sprintf("：该目标 %d 天里完成 %d 天", past, done)
 		}
@@ -427,7 +424,7 @@ func handleDeleteGoal(w http.ResponseWriter, r *http.Request) {
 			moneyText(totalQuota(cur.InitialQuota, cur.StartDate, cur.end(), goals)),
 			moneyText(totalQuota(cur.InitialQuota, cur.StartDate, cur.end(), next)),
 		)
-		notifyRule(id, me, detail)
+		notifyRule(id, me, currentAuth(r).Account, "delete_goal", detail)
 	}
 	writeContractView(w, me, id)
 }
@@ -499,10 +496,12 @@ func handleSetStrict(w http.ResponseWriter, r *http.Request) {
 		}
 		actor := actorText(currentAuth(r).Account)
 		if req.Enabled {
-			notifyRule(id, me, fmt.Sprintf("%s 开启了合约「%s」的严格模式", actor, cur.Title))
+			body := fmt.Sprintf("%s 开启了合约「%s」的严格模式", actor, cur.Title)
+			insertContractEvent(id, "strict_on", "", body)
+			notifyContractSupervisors(id, me, "contract_rule_changed", severityInfo, body)
 		} else {
 			insertContractEvent(id, "strict_exit", "", "退出严格模式")
-			notifyContractSupervisors(id, me, "contract_strict_exit",
+			notifyContractSupervisors(id, me, "contract_strict_exit", severityCritical,
 				fmt.Sprintf("%s 退出了合约「%s」的严格模式", actor, cur.Title))
 		}
 	}
@@ -557,7 +556,7 @@ func handleUseExtension(w http.ResponseWriter, r *http.Request) {
 	}
 
 	insertContractEvent(id, "extension_used", "", "提交截止日延期至 "+deadline.Format("2006-01-02"))
-	notifyContractSupervisors(id, me, "contract_extended", fmt.Sprintf(
+	notifyContractSupervisors(id, me, "contract_extended", severityInfo, fmt.Sprintf(
 		"%s 把合约「%s」的提交截止日延期到 %s",
 		actorText(currentAuth(r).Account), cur.Title, deadline.Format("2006-01-02"),
 	))

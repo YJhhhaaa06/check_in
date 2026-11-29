@@ -290,7 +290,7 @@ func handleShareContract(w http.ResponseWriter, r *http.Request) {
 	}
 	if n, _ := res.RowsAffected(); n > 0 {
 		createNotification(
-			req.UserID, "contract_shared", me, contractID,
+			req.UserID, "contract_shared", severityInfo, me, contractID,
 			fmt.Sprintf("%s 把「%s」分享给你", currentAuth(r).Account, title),
 		)
 		if strict == 1 {
@@ -299,7 +299,7 @@ func handleShareContract(w http.ResponseWriter, r *http.Request) {
 				recipient = "好友"
 			}
 			notifyRuleChange(contractID, me, currentAuth(r).Account, title,
-				fmt.Sprintf("把 %s 加入监督者", recipient))
+				fmt.Sprintf("把 %s 加入监督者", recipient), severityInfo)
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -349,7 +349,7 @@ func handleUnshareContract(w http.ResponseWriter, r *http.Request) {
 	}
 	if strict == 1 {
 		notifyRuleChange(contractID, me, currentAuth(r).Account, title,
-			fmt.Sprintf("把 %s 移出监督者", removed))
+			fmt.Sprintf("把 %s 移出监督者", removed), severityCritical)
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

@@ -157,7 +157,7 @@ func handleAcceptFriendInvite(w http.ResponseWriter, r *http.Request) {
 	if actor == "" {
 		actor = "对方"
 	}
-	createNotification(fromID, "friend_accepted", me, 0,
+	createNotification(fromID, "friend_accepted", severityInfo, me, 0,
 		fmt.Sprintf("%s 通过邀请链接加你为好友", actor))
 
 	var u friendUser

@@ -121,7 +121,7 @@ func ensureMilestoneEvent(m milestoneContract, state string) {
 	}
 
 	createNotification(
-		m.OwnerID, "contract_"+state, 0, m.ID,
+		m.OwnerID, "contract_"+state, milestoneSeverity(state), 0, m.ID,
 		fmt.Sprintf("你的合约「%s」%s", m.Title, milestoneOwnerText(state)),
 	)
 
@@ -146,7 +146,7 @@ func ensureMilestoneEvent(m milestoneContract, state string) {
 			log.Printf("读取监督者失败: %v", err)
 			return
 		}
-		createNotification(userID, "contract_"+state, 0, m.ID, body)
+		createNotification(userID, "contract_"+state, milestoneSeverity(state), 0, m.ID, body)
 	}
 }
 
@@ -188,5 +188,17 @@ func milestoneSupervisorText(state string) string {
 		return "已超过 14 天未提交，视为违约"
 	default:
 		return milestoneOwnerText(state)
+	}
+}
+
+// milestoneSeverity 只有未提交违约算 critical；D+3、D+7 只是提醒。
+func milestoneSeverity(state string) string {
+	switch state {
+	case "defaulted":
+		return severityCritical
+	case "overdue", "missing":
+		return severityWarn
+	default:
+		return severityInfo
 	}
 }

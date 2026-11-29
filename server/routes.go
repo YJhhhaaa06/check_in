@@ -23,6 +23,7 @@ func registerRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/friends/invites/{token}/accept", requireUser(http.HandlerFunc(handleAcceptFriendInvite)))
 	mux.Handle("GET /api/notifications", requireUser(http.HandlerFunc(handleListNotifications)))
 	mux.Handle("POST /api/notifications/read", requireUser(http.HandlerFunc(handleMarkNotificationsRead)))
+	mux.Handle("POST /api/notifications/{id}/read", requireUser(http.HandlerFunc(handleReadNotification)))
 	mux.Handle("GET /api/contracts", withUser(http.HandlerFunc(handleListContracts)))
 	mux.Handle("POST /api/contracts", withUser(http.HandlerFunc(handleCreateContract)))
 	mux.Handle("GET /api/contracts/{id}", withUser(http.HandlerFunc(handleGetContract)))
