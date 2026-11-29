@@ -56,11 +56,13 @@ func loadBudget(userID int64) (*budgetView, error) {
 // otherUsageInMonth 汇总用户其他合约在 [from, to] 内发出的额度。
 func otherUsageInMonth(userID, excludeID int64, from, to time.Time) (int64, error) {
 	rows, err := db.Query(
-		`SELECT id, start_date, period_days, initial_quota
+		`SELECT id, start_date, period_days, initial_quota, status, abandoned_on
 		   FROM contracts
 		  WHERE user_id = ? AND id <> ? AND status <> 'archived'
 		    AND start_date <= ?
-		    AND DATE_ADD(start_date, INTERVAL period_days - 1 DAY) >= ?`,
+		    AND (CASE WHEN status = 'abandoned' AND abandoned_on IS NOT NULL
+		              THEN abandoned_on
+		              ELSE DATE_ADD(start_date, INTERVAL period_days - 1 DAY) END) >= ?`,
 		userID, excludeID, to.Format("2006-01-02"), from.Format("2006-01-02"),
 	)
 	if err != nil {
@@ -69,15 +71,19 @@ func otherUsageInMonth(userID, excludeID int64, from, to time.Time) (int64, erro
 	defer rows.Close()
 
 	type item struct {
-		id      int64
-		start   time.Time
-		days    int
-		initial int64
+		id        int64
+		start     time.Time
+		days      int
+		initial   int64
+		status    string
+		abandoned sql.NullTime
 	}
 	list := make([]item, 0, 4)
 	for rows.Next() {
 		var it item
-		if err := rows.Scan(&it.id, &it.start, &it.days, &it.initial); err != nil {
+		if err := rows.Scan(
+			&it.id, &it.start, &it.days, &it.initial, &it.status, &it.abandoned,
+		); err != nil {
 			return 0, err
 		}
 		list = append(list, it)
@@ -93,6 +99,9 @@ func otherUsageInMonth(userID, excludeID int64, from, to time.Time) (int64, erro
 			return 0, err
 		}
 		end := it.start.AddDate(0, 0, it.days-1)
+		if it.status == "abandoned" && it.abandoned.Valid && it.abandoned.Time.Before(end) {
+			end = it.abandoned.Time
+		}
 		total += contractUsageInMonth(it.initial, it.start, end, goals, from, to)
 	}
 	return total, nil
@@ -141,7 +150,10 @@ func budgetCheck(userID, contractID int64, initial int64, start, end time.Time, 
 func peakMonthlyUsage(userID int64) (int64, string, error) {
 	var minStart, maxEnd sql.NullTime
 	if err := db.QueryRow(
-		`SELECT MIN(start_date), MAX(DATE_ADD(start_date, INTERVAL period_days - 1 DAY))
+		`SELECT MIN(start_date),
+		        MAX(CASE WHEN status = 'abandoned' AND abandoned_on IS NOT NULL
+		                 THEN abandoned_on
+		                 ELSE DATE_ADD(start_date, INTERVAL period_days - 1 DAY) END)
 		   FROM contracts WHERE user_id = ? AND status <> 'archived'`, userID,
 	).Scan(&minStart, &maxEnd); err != nil {
 		return 0, "", err

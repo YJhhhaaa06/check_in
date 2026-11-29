@@ -61,26 +61,32 @@ func insertGoalVersions(contractID int64, goals []goalVersion) error {
 }
 
 // overlapContract 保证同一时间只有一个合约：周期不能与任何现有合约重叠。
+// 和平退出的合约只占用到 abandoned_on，不按原周期占位。
 func overlapContract(userID int64, start, end time.Time) (string, error) {
 	var title string
-	var s time.Time
-	var n int
+	var s, effectiveEnd time.Time
 	err := db.QueryRow(
-		`SELECT title, start_date, period_days FROM contracts
+		`SELECT title, start_date,
+		        CASE WHEN status = 'abandoned' AND abandoned_on IS NOT NULL
+		             THEN abandoned_on
+		             ELSE DATE_ADD(start_date, INTERVAL period_days - 1 DAY) END
+		   FROM contracts
 		  WHERE user_id = ? AND status <> 'archived'
 		    AND start_date <= ?
-		    AND DATE_ADD(start_date, INTERVAL period_days - 1 DAY) >= ?
+		    AND (CASE WHEN status = 'abandoned' AND abandoned_on IS NOT NULL
+		              THEN abandoned_on
+		              ELSE DATE_ADD(start_date, INTERVAL period_days - 1 DAY) END) >= ?
 		  LIMIT 1`,
 		userID, end.Format("2006-01-02"), start.Format("2006-01-02"),
-	).Scan(&title, &s, &n)
+	).Scan(&title, &s, &effectiveEnd)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("同一时间只能有一个合约，「%s」占着 %s 起 %d 天",
-		title, s.Format("2006-01-02"), n), nil
+	return fmt.Sprintf("同一时间只能有一个合约，「%s」占着 %s 至 %s",
+		title, s.Format("2006-01-02"), effectiveEnd.Format("2006-01-02")), nil
 }
 
 // ---------- 合约接口 ----------

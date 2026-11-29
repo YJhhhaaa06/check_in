@@ -460,7 +460,7 @@ func writeContractView(w http.ResponseWriter, userID, contractID int64) {
 	writeJSON(w, http.StatusOK, view)
 }
 
-// handleSetStrict 开启或和平退出严格模式；变化会通知当前监督者。
+// handleSetStrict 开启严格模式；严格模式不能直接关闭，唯一出口是和平退出。
 func handleSetStrict(w http.ResponseWriter, r *http.Request) {
 	me := currentUser(r)
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -489,22 +489,91 @@ func handleSetStrict(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "合约已结束，不能修改规则")
 		return
 	}
-	if cur.Strict != req.Enabled {
-		if _, err := db.Exec("UPDATE contracts SET strict = ? WHERE id = ?", req.Enabled, id); err != nil {
-			writeError(w, http.StatusInternalServerError, "修改严格模式失败")
-			return
-		}
-		actor := actorText(currentAuth(r).Account)
-		if req.Enabled {
-			body := fmt.Sprintf("%s 开启了合约「%s」的严格模式", actor, cur.Title)
-			insertContractEvent(id, "strict_on", "", body)
-			notifyContractSupervisors(id, me, "contract_rule_changed", severityInfo, body, 0)
-		} else {
-			insertContractEvent(id, "strict_exit", "", "退出严格模式")
-			notifyContractSupervisors(id, me, "contract_strict_exit", severityCritical,
-				fmt.Sprintf("%s 退出了合约「%s」的严格模式", actor, cur.Title), latestPledgeImageVersion(id))
-		}
+	if cur.Strict == req.Enabled {
+		writeContractView(w, me, id)
+		return
 	}
+	if !req.Enabled {
+		writeError(w, http.StatusConflict, "严格模式不能直接关闭，请使用和平退出结束合约")
+		return
+	}
+	if _, err := db.Exec("UPDATE contracts SET strict = 1 WHERE id = ?", id); err != nil {
+		writeError(w, http.StatusInternalServerError, "修改严格模式失败")
+		return
+	}
+	body := fmt.Sprintf("%s 开启了合约「%s」的严格模式", actorText(currentAuth(r).Account), cur.Title)
+	insertContractEvent(id, "strict_on", "", body)
+	notifyContractSupervisors(id, me, "contract_rule_changed", severityInfo, body, 0)
+
+	writeContractView(w, me, id)
+}
+
+// handleAbandon 和平退出：今天仍是最后一天，明天起终止，不能恢复。
+// 通知监督者但不推送承诺资料；历史记录与已解锁额度原样保留。
+func handleAbandon(w http.ResponseWriter, r *http.Request) {
+	me := currentUser(r)
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "合约 ID 无效")
+		return
+	}
+	var req struct {
+		Reason string `json:"reason"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式错误")
+		return
+	}
+	reason := strings.TrimSpace(req.Reason)
+	if len([]rune(reason)) > 200 {
+		writeError(w, http.StatusBadRequest, "退出原因不超过 200 字")
+		return
+	}
+
+	cur, err := loadContractRule(me, id)
+	if err == sql.ErrNoRows {
+		writeError(w, http.StatusNotFound, "合约不存在")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取合约失败")
+		return
+	}
+	if cur.Status != "active" {
+		writeError(w, http.StatusConflict, "合约已结束，不能和平退出")
+		return
+	}
+	today := todayDate()
+	if today.Before(cur.StartDate) {
+		writeError(w, http.StatusConflict, "合约还没开始，暂不支持和平退出")
+		return
+	}
+	if today.After(cur.end()) {
+		writeError(w, http.StatusConflict, "合约周期已结束，请提交对账")
+		return
+	}
+
+	res, err := db.Exec(
+		`UPDATE contracts SET status = 'abandoned', abandoned_on = ?
+		  WHERE id = ? AND user_id = ? AND status = 'active'`,
+		today.Format("2006-01-02"), id, me,
+	)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "和平退出失败")
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		writeError(w, http.StatusConflict, "合约状态已变化，请刷新后重试")
+		return
+	}
+
+	if reason == "" {
+		reason = "因为各种原因，我不玩了"
+	}
+	insertContractEvent(id, "abandoned", "abandoned", "和平退出合约，原因："+reason)
+	body := fmt.Sprintf("%s 和平退出了合约「%s」，原因：%s。合约将于今天结束后终止，历史记录保留；承诺资料不会推送。",
+		actorText(currentAuth(r).Account), cur.Title, reason)
+	notifyContractSupervisors(id, me, "contract_abandoned", severityCritical, body, 0)
 
 	writeContractView(w, me, id)
 }

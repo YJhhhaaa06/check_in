@@ -13,10 +13,11 @@ func activeContractPeriod(userID, contractID int64) (time.Time, time.Time, int, 
 	var start time.Time
 	var days int
 	var status string
+	var abandoned sql.NullTime
 	err := db.QueryRow(
-		"SELECT start_date, period_days, status FROM contracts WHERE id = ? AND user_id = ?",
+		"SELECT start_date, period_days, status, abandoned_on FROM contracts WHERE id = ? AND user_id = ?",
 		contractID, userID,
-	).Scan(&start, &days, &status)
+	).Scan(&start, &days, &status, &abandoned)
 	if err == sql.ErrNoRows {
 		return time.Time{}, time.Time{}, http.StatusNotFound, "合约不存在", nil
 	}
@@ -24,10 +25,15 @@ func activeContractPeriod(userID, contractID int64) (time.Time, time.Time, int, 
 		return time.Time{}, time.Time{}, 0, "", err
 	}
 	end := start.AddDate(0, 0, days-1)
-	if status != "active" {
+	today := todayDate()
+	if status == "abandoned" {
+		// 和平退出的当天仍是最后一天，允许完成或撤销今天的打卡。
+		if !abandoned.Valid || !today.Equal(abandoned.Time) {
+			return start, end, http.StatusConflict, "合约已结束，无法打卡", nil
+		}
+	} else if status != "active" {
 		return start, end, http.StatusConflict, "合约已结束，无法打卡", nil
 	}
-	today := todayDate()
 	if today.Before(start) {
 		return start, end, http.StatusBadRequest, "合约还没开始", nil
 	}

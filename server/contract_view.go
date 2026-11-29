@@ -17,6 +17,9 @@ type contractRow struct {
 	Strict          bool   `json:"strict"`
 	Deadline        string `json:"deadline"`
 	ExtensionUsed   bool   `json:"extensionUsed"`
+	AbandonedOn     string `json:"abandonedOn,omitempty"`
+	Settled         bool   `json:"settled,omitempty"`
+	Verdict         string `json:"verdict,omitempty"`
 	SubmissionState string `json:"submissionState"`
 }
 
@@ -126,22 +129,35 @@ func loadContractView(userID, contractID int64) (*contractView, error) {
 	var c contractRow
 	var start time.Time
 	var strict int
-	var extended sql.NullTime
+	var extended, abandoned sql.NullTime
+	var verdict sql.NullString
 	err := db.QueryRow(
-		`SELECT id, title, period_days, start_date, initial_quota,
-		        status, strict, extended_due_date
-		   FROM contracts WHERE id = ? AND user_id = ?`, contractID, userID,
-	).Scan(&c.ID, &c.Title, &c.PeriodDays, &start, &c.InitialQuota, &c.Status, &strict, &extended)
+		`SELECT c.id, c.title, c.period_days, c.start_date, c.initial_quota,
+		        c.status, c.strict, c.extended_due_date, c.abandoned_on, s.verdict
+		   FROM contracts c
+		   LEFT JOIN settlements s ON s.contract_id = c.id
+		  WHERE c.id = ? AND c.user_id = ?`, contractID, userID,
+	).Scan(&c.ID, &c.Title, &c.PeriodDays, &start, &c.InitialQuota, &c.Status,
+		&strict, &extended, &abandoned, &verdict)
 	if err != nil {
 		return nil, err
 	}
 	c.StartDate = start.Format("2006-01-02")
 	c.Strict = strict == 1
 	c.ExtensionUsed = extended.Valid
+	c.Settled = verdict.Valid
+	c.Verdict = verdict.String
 
+	// 和平退出后，合约的有效周期截到退出日；未来天数不再计入额度与完成率。
 	endDate := start.AddDate(0, 0, c.PeriodDays-1)
+	if abandoned.Valid {
+		c.AbandonedOn = abandoned.Time.Format("2006-01-02")
+		if c.Status == "abandoned" && abandoned.Time.Before(endDate) {
+			endDate = abandoned.Time
+		}
+	}
 	dueDate := endDate
-	if extended.Valid {
+	if extended.Valid && !abandoned.Valid {
 		dueDate = extended.Time
 	}
 	c.Deadline = dueDate.Format("2006-01-02")

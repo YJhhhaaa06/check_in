@@ -92,11 +92,17 @@ func handleSavePledge(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "合约 ID 无效")
 		return
 	}
-	if owns, err := ownsContract(me, id); err != nil {
+	rule, err := loadContractRule(me, id)
+	if err == sql.ErrNoRows {
+		writeError(w, http.StatusNotFound, "合约不存在")
+		return
+	}
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "读取合约失败")
 		return
-	} else if !owns {
-		writeError(w, http.StatusNotFound, "合约不存在")
+	}
+	if rule.Status != "active" {
+		writeError(w, http.StatusConflict, "合约已结束，不能修改承诺资料")
 		return
 	}
 

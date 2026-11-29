@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS contracts (
   status         VARCHAR(16)     NOT NULL DEFAULT 'active' COMMENT 'active/settled/abandoned/archived',
   strict             TINYINT(1)  NOT NULL DEFAULT 0 COMMENT '1=严格模式，规则变更会通知监督者',
   extended_due_date  DATE        NULL COMMENT '一次延期后的提交截止日',
+  abandoned_on       DATE        NULL COMMENT '和平退出日；非空表示合约提前结束',
   created_at     DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   KEY idx_user_status (user_id, status)
@@ -101,7 +102,7 @@ CREATE TABLE IF NOT EXISTS contract_goals (
 CREATE TABLE IF NOT EXISTS contract_events (
   id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   contract_id BIGINT UNSIGNED NOT NULL,
-  type        VARCHAR(32)     NOT NULL COMMENT 'due/overdue/missing/defaulted/rule_changed/strict_exit/extension_used',
+  type        VARCHAR(32)     NOT NULL COMMENT 'due/overdue/missing/defaulted/rule_changed/strict_on/strict_exit/abandoned/extension_used',
   dedupe_key  VARCHAR(64)     NULL COMMENT '里程碑去重键；规则变更留空可多条',
   detail      VARCHAR(512)    NOT NULL DEFAULT '',
   created_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -161,7 +162,7 @@ CREATE TABLE IF NOT EXISTS supervisors (
 CREATE TABLE IF NOT EXISTS notifications (
   id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   user_id     BIGINT UNSIGNED NOT NULL COMMENT '接收者',
-  type        VARCHAR(32)     NOT NULL COMMENT 'friend_request/friend_accepted/contract_shared/contract_settled/contract_rule_changed/contract_supervisor_removed/contract_due 等',
+  type        VARCHAR(32)     NOT NULL COMMENT 'friend_request/friend_accepted/contract_shared/contract_settled/contract_rule_changed/contract_supervisor_removed/contract_abandoned/contract_due 等',
   severity    VARCHAR(16)     NOT NULL DEFAULT 'info' COMMENT 'info/warn/critical；critical 需单独确认',
   actor_id    BIGINT UNSIGNED NOT NULL COMMENT '触发者，也就是会话的另一方；0 表示系统通知',
   contract_id BIGINT UNSIGNED NULL,

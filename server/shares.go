@@ -89,10 +89,12 @@ type sharedView struct {
 	Calendar        []dayCell   `json:"calendar"`
 	Strict          bool        `json:"strict"`
 	Deadline        string      `json:"deadline"`
+	AbandonedOn     string      `json:"abandonedOn,omitempty"`
 	SubmissionState string      `json:"submissionState"`
 	OwnerAccount    string      `json:"ownerAccount,omitempty"`
 	OwnerName       string      `json:"ownerName,omitempty"`
 	Pledge          *pledgeView `json:"pledge,omitempty"`
+	PledgeWithdrawn bool        `json:"pledgeWithdrawn,omitempty"`
 }
 
 // buildSharedView 汇总一份只读合约视图，匿名链接与好友监督共用。
@@ -127,8 +129,15 @@ func buildSharedView(contractID int64) (*sharedView, error) {
 		Calendar:        view.Calendar,
 		Strict:          view.Strict,
 		Deadline:        view.Deadline,
+		AbandonedOn:     view.AbandonedOn,
 		SubmissionState: view.SubmissionState,
 		Pledge:          view.Pledge,
+	}
+
+	// 和平退出后监督者页不再展示当前承诺资料；已送达的消息保持快照，不追回。
+	if view.Status == "abandoned" {
+		out.Pledge = nil
+		out.PledgeWithdrawn = true
 	}
 
 	var totalSpent, unlockedAtSettle, over int64
@@ -274,12 +283,16 @@ func handleShareContract(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var title string
+	var title, status string
 	var strict int
 	if err := db.QueryRow(
-		"SELECT title, strict FROM contracts WHERE id = ?", contractID,
-	).Scan(&title, &strict); err != nil {
+		"SELECT title, strict, status FROM contracts WHERE id = ?", contractID,
+	).Scan(&title, &strict, &status); err != nil {
 		writeError(w, http.StatusInternalServerError, "分享失败")
+		return
+	}
+	if status != "active" {
+		writeError(w, http.StatusConflict, "合约已结束，不能再分享")
 		return
 	}
 	res, err := db.Exec(
@@ -329,12 +342,16 @@ func handleUnshareContract(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var title string
+	var title, status string
 	var strict int
 	if err := db.QueryRow(
-		"SELECT title, strict FROM contracts WHERE id = ?", contractID,
-	).Scan(&title, &strict); err != nil {
+		"SELECT title, strict, status FROM contracts WHERE id = ?", contractID,
+	).Scan(&title, &strict, &status); err != nil {
 		writeError(w, http.StatusInternalServerError, "取消分享失败")
+		return
+	}
+	if status != "active" {
+		writeError(w, http.StatusConflict, "合约已结束，不能修改监督者")
 		return
 	}
 	var removed string

@@ -62,6 +62,16 @@ func handleSettlement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	end := start.AddDate(0, 0, view.PeriodDays-1)
+	if view.Status == "abandoned" && view.AbandonedOn != "" {
+		if t, perr := time.ParseInLocation("2006-01-02", view.AbandonedOn, time.Local); perr == nil && t.Before(end) {
+			end = t
+		}
+		// 退出当天仍是最后一天，等这一天完整结束再允许最终对账。
+		if !todayDate().After(end) {
+			writeError(w, http.StatusBadRequest, "今天仍是合约最后一天，明天可提交最终对账")
+			return
+		}
+	}
 
 	// 只统计合约周期内的支出
 	var total int64
@@ -120,14 +130,20 @@ func handleSettlement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, err := db.Exec("UPDATE contracts SET status = 'settled' WHERE id = ?", id); err != nil {
-		writeError(w, http.StatusInternalServerError, "更新合约状态失败")
-		return
+	if view.Status != "abandoned" {
+		if _, err := db.Exec("UPDATE contracts SET status = 'settled' WHERE id = ?", id); err != nil {
+			writeError(w, http.StatusInternalServerError, "更新合约状态失败")
+			return
+		}
 	}
 
 	if prevErr == sql.ErrNoRows || prevTotal != total || prevVerdict != verdict {
-		notifySupervisors(id, currentUser(r), currentAuth(r).Account, view.Title, total, verdict,
-			latestPledgeImageVersion(id))
+		// 和平退出的合约不再推送承诺资料。
+		pledgeVersion := latestPledgeImageVersion(id)
+		if view.Status == "abandoned" {
+			pledgeVersion = 0
+		}
+		notifySupervisors(id, currentUser(r), currentAuth(r).Account, view.Title, total, verdict, pledgeVersion)
 	}
 
 	writeJSON(w, http.StatusOK, settlementResult{

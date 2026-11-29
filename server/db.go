@@ -90,6 +90,10 @@ func migrate() error {
 		"ALTER TABLE contracts ADD COLUMN extended_due_date DATE NULL AFTER strict"); err != nil {
 		return err
 	}
+	if err := ensureColumn("contracts", "abandoned_on",
+		"ALTER TABLE contracts ADD COLUMN abandoned_on DATE NULL AFTER extended_due_date"); err != nil {
+		return err
+	}
 
 	if err := ensureIndex("users", "uk_account",
 		"ALTER TABLE users ADD UNIQUE KEY uk_account (account)"); err != nil {
