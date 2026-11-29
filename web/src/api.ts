@@ -131,7 +131,7 @@ export interface SupervisedItem {
   deadline: string
 }
 
-export interface NotificationItem {
+export interface MessageItem {
   id: number
   type: string
   severity: string
@@ -141,10 +141,35 @@ export interface NotificationItem {
   read: boolean
 }
 
-export interface Notifications {
-  items: NotificationItem[]
-  unreadCount: number
+export interface MessageDay {
+  day: string
+  summary?: string
+  items: MessageItem[]
+}
+
+export interface ThreadItem {
+  peerId: number
+  peerAccount: string
+  peerName: string
+  preview: string
+  previewSeverity: string
+  previewAt: number
+  unread: number
   criticalUnread: number
+}
+
+export interface Threads {
+  threads: ThreadItem[]
+  unreadThreads: number
+  criticalUnread: number
+}
+
+export interface ThreadDetail {
+  peerId: number
+  peerAccount: string
+  peerName: string
+  criticalUnread: number
+  days: MessageDay[]
 }
 
 export const api = {
@@ -216,10 +241,12 @@ export const api = {
 
   getSupervised: (id: number) => request<SharedView>(`/api/supervised/${id}`),
 
-  listNotifications: () => request<Notifications>('/api/notifications'),
+  listThreads: () => request<Threads>('/api/messages'),
 
-  markNotificationsRead: () =>
-    request<{ ok: boolean }>('/api/notifications/read', { method: 'POST' }),
+  getThread: (peerId: number) => request<ThreadDetail>(`/api/messages/${peerId}`),
+
+  markThreadRead: (peerId: number) =>
+    request<{ ok: boolean }>(`/api/messages/${peerId}/read`, { method: 'POST' }),
 
   markNotificationRead: (id: number) =>
     request<{ ok: boolean }>(`/api/notifications/${id}/read`, { method: 'POST' }),

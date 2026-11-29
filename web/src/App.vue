@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { api, type BudgetInfo, type Contract, type Me, type NotificationItem } from './api'
+import { api, type BudgetInfo, type Contract, type Me, type ThreadDetail, type ThreadItem } from './api'
 import { stateLabel, stateTone } from './lib/state'
 import AuthModal from './components/AuthModal.vue'
 import BudgetCard from './components/BudgetCard.vue'
@@ -9,7 +9,8 @@ import ContractForm from './components/ContractForm.vue'
 import ContractDetail from './components/ContractDetail.vue'
 import FriendInviteView from './components/FriendInviteView.vue'
 import FriendsView from './components/FriendsView.vue'
-import NotificationsView from './components/NotificationsView.vue'
+import MessagesView from './components/MessagesView.vue'
+import MessageThreadView from './components/MessageThreadView.vue'
 import SupervisedList from './components/SupervisedList.vue'
 import SuperviseView from './components/SuperviseView.vue'
 
@@ -24,11 +25,13 @@ const current = ref<Contract | null>(null)
 const me = ref<Me | null>(null)
 const budget = ref<BudgetInfo | null>(null)
 const authMode = ref<'login' | 'register' | 'password' | null>(null)
-const tab = ref<'main' | 'friends' | 'supervised' | 'notifications'>('main')
+const tab = ref<'main' | 'friends' | 'supervised' | 'messages'>('main')
 const supervisedId = ref<number | null>(null)
-const notifications = ref<NotificationItem[]>([])
-const unread = ref(0)
+const threads = ref<ThreadItem[]>([])
+const unreadThreads = ref(0)
 const criticalUnread = ref(0)
+const threadPeerId = ref<number | null>(null)
+const thread = ref<ThreadDetail | null>(null)
 const showBudget = ref(false)
 const creating = ref(false)
 const loading = ref(true)
@@ -47,46 +50,63 @@ async function loadBudget() {
   }
 }
 
-async function loadNotifications() {
+async function loadThreads() {
   if (!me.value?.authenticated) {
-    notifications.value = []
-    unread.value = 0
+    threads.value = []
+    unreadThreads.value = 0
     criticalUnread.value = 0
     return
   }
   try {
-    const n = await api.listNotifications()
-    notifications.value = n.items
-    unread.value = n.unreadCount
-    criticalUnread.value = n.criticalUnread
+    const t = await api.listThreads()
+    threads.value = t.threads
+    unreadThreads.value = t.unreadThreads
+    criticalUnread.value = t.criticalUnread
   } catch {
-    notifications.value = []
-    unread.value = 0
+    threads.value = []
+    unreadThreads.value = 0
     criticalUnread.value = 0
   }
 }
 
-async function openNotifications() {
-  tab.value = 'notifications'
-  await loadNotifications()
-  if (unread.value > 0) {
-    try {
-      await api.markNotificationsRead()
-    } catch {
-      // 保留未读数，下次进入再试
-    }
-    // critical 不在批量已读范围内，要重新拉一次才知道徽标还剩几条
-    await loadNotifications()
-  }
+async function openMessages() {
+  tab.value = 'messages'
+  threadPeerId.value = null
+  thread.value = null
+  await loadThreads()
 }
 
-async function confirmNotification(id: number) {
+async function openThread(peerId: number) {
+  threadPeerId.value = peerId
+  try {
+    await api.markThreadRead(peerId)
+  } catch {
+    // 标记失败就按未读展示，下次进入再试
+  }
+  try {
+    thread.value = await api.getThread(peerId)
+  } catch {
+    thread.value = null
+  }
+  void loadThreads()
+}
+
+function closeThread() {
+  threadPeerId.value = null
+  thread.value = null
+  void loadThreads()
+}
+
+async function confirmMessage(id: number) {
   try {
     await api.markNotificationRead(id)
+    if (threadPeerId.value !== null) {
+      thread.value = await api.getThread(threadPeerId.value)
+    }
   } catch {
-    return
+    // 保留待确认状态，下次再试
   }
-  await loadNotifications()
+  void loadThreads()
 }
 
 async function load() {
@@ -99,7 +119,7 @@ async function load() {
     current.value = list.find((c) => c.status === 'active') ?? list[0] ?? null
     creating.value = !current.value
     await loadBudget()
-    void loadNotifications()
+    void loadThreads()
   } catch (e) {
     error.value = (e as Error).message
   } finally {
@@ -141,6 +161,8 @@ function onAuthDone(user: Me) {
   authMode.value = null
   tab.value = 'main'
   supervisedId.value = null
+  threadPeerId.value = null
+  thread.value = null
   creating.value = false
   showBudget.value = false
   void load()
@@ -152,6 +174,8 @@ async function logout() {
     await api.logout()
     tab.value = 'main'
     supervisedId.value = null
+    threadPeerId.value = null
+    thread.value = null
     creating.value = false
     showBudget.value = false
     await load()
@@ -259,17 +283,17 @@ onMounted(() => {
         <button
           type="button"
           class="flex-1 rounded-lg py-2 font-medium transition"
-          :class="tab === 'notifications' ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-500'"
-          @click="openNotifications"
+          :class="tab === 'messages' ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-500'"
+          @click="openMessages"
         >
           <span class="inline-flex items-center gap-1">
-            通知
+            消息
             <span
-              v-if="unread > 0"
+              v-if="unreadThreads > 0"
               class="rounded-full px-1.5 py-0.5 text-[10px] leading-none text-white"
               :class="criticalUnread > 0 ? 'bg-red-600' : 'bg-red-500'"
             >
-              {{ unread > 99 ? '99+' : unread }}
+              {{ unreadThreads > 99 ? '99+' : unreadThreads }}
             </span>
           </span>
         </button>
@@ -333,13 +357,14 @@ onMounted(() => {
       </template>
       <FriendsView v-else-if="tab === 'friends'" />
       <SupervisedList v-else-if="tab === 'supervised'" @open="(id) => (supervisedId = id)" />
-      <NotificationsView
-        v-else
-        :items="notifications"
-        @open-friends="tab = 'friends'"
+      <MessageThreadView
+        v-else-if="thread"
+        :detail="thread"
+        @back="closeThread"
+        @confirm="confirmMessage"
         @open-contract="openContract"
-        @confirm="confirmNotification"
       />
+      <MessagesView v-else :threads="threads" @open="openThread" />
     </div>
 
     <BudgetModal
