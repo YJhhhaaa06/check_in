@@ -30,6 +30,9 @@
 | POST | `/api/contracts` | 创建合约（合约名 / 初始额度 / 周期 / 起始日 / 严格 / 目标列表） |
 | GET | `/api/contracts/{id}` | 合约详情（目标、日历、额度、提交状态） |
 | PATCH | `/api/contracts/{id}` | 只改合约名 |
+| PUT | `/api/contracts/{id}/pledge` | 承诺资料存一版（multipart：`text` / `image` / `removeImage`），返回合约详情 |
+| GET | `/api/contracts/{id}/pledge/image` | 承诺图片，所有者或已分享监督者；`?version=` 取旧版 |
+| GET | `/api/share/{token}/pledge/image` | 同上的免登录版本 |
 | POST | `/api/contracts/{id}/goals` | 加目标，明日起生效 |
 | PATCH | `/api/contracts/{id}/goals/{key}` | 改名即时生效，改额度明日起生效 |
 | DELETE | `/api/contracts/{id}/goals/{key}` | 删目标，明日起生效 |
@@ -73,3 +76,12 @@
 - 会话长度取决于有往来的对象数，与事件条数无关：被监督者怎么改规则，会话列表都只有一行。规则改动在会话内仍逐条展示，同一天的那几条前面加一行「改了 N 处」的汇总。
 - 徽标用 `unreadThreads`（未读会话数），不是未读消息数。
 - 会话详情只取最近 100 条，暂无分页。
+
+## 承诺资料
+
+一份承诺 = 一段文字（≤500 字）+ 最多一张图（JPG / PNG / WebP，≤5MB）。每次保存追加一版，
+旧版本永久保留，`GET /api/contracts/{id}` 与监督视图都带 `pledge: {version, text, hasImage, updatedAt}`。
+
+- 首次填写不推送；之后在严格模式下修改算 `critical`，消息正文带上修改前的文字，`pledgeVersion` 指向修改前那一版（有图时才有值）。
+- 违约、退出严格模式、移出监督者的消息会附带当时的**最新一版**承诺图片，同样用 `pledgeVersion`。
+- 图片不放静态目录，只走上面两个鉴权路由：session 判断是否为所有者或已分享监督者，token 直接绑定合约。

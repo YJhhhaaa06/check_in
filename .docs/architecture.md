@@ -25,7 +25,8 @@
 | | `supervisors` | 免登录监督链接 token |
 | 打卡与结算 | `checkins` | 唯一键 `(contract_id, goal_key, checkin_date)`；`quota` 是打卡当时的额度快照 |
 | | `settlements` | 每个合约一条，记录总支出、已解锁、完成率、判定 |
-| 消息 | `notifications` | 一条消息对应一次事件；`actor_id` 决定它落在哪个会话（0 为系统通知），`day` 用于会话内按天分组，`rule_kind` 用于当天的改动汇总 |
+| 消息 | `notifications` | 一条消息对应一次事件；`actor_id` 决定它落在哪个会话（0 为系统通知），`day` 用于会话内按天分组，`rule_kind` 用于当天的改动汇总，`pledge_version` 用于附带承诺图片 |
+| 承诺资料 | `contract_pledges` | 每次修改追加一版，旧版本不删除；`image` 是本地文件名，文件在 `UPLOAD_DIR` 下 |
 
 建表与迁移在 `server/schema.sql` 与 `server/db.go`；启动时自动迁移的行为见 [ops.md](ops.md)。
 

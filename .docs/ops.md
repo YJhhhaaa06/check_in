@@ -37,6 +37,7 @@ npm run dev
 | Go 模块名 | `checkin` |
 | Go 版本 | 1.27.3 |
 | 里程碑扫描 | `MILESTONE_INTERVAL`，默认 `5m`；启动时先扫一次，测试状态机时可用 `2s` |
+| 承诺图片目录 | `UPLOAD_DIR`，默认 `data/uploads`（相对后端工作目录），已在 `.gitignore` 里 |
 
 后端连接参数均可用环境变量覆盖：`DB_USER` / `DB_PASS` / `DB_ADDR` / `DB_NAME` / `PORT`。
 
@@ -52,7 +53,8 @@ npm run dev
 | 旧列删除 | `contracts.monthly_budget`、`contracts.daily_unlock` 已删除 |
 | 多合约历史 | 相互重叠的活跃合约只保留最新的一个，其余置为 `archived`（不在列表显示） |
 | 月预算回填 | 从未设置过月预算的用户，按现有合约的月度占用峰值回填 |
-| 消息会话补列 | `notifications` 增加 `severity` / `rule_kind` / `day`，`body` 扩成 TEXT；首次加 `severity` 时按类型回填一次（历史对账结果无法还原，一律 info）；上一版按天合并留下的 `group_key` / `item_count` / `counts` / `last_detail` 会被删除 |
+| 消息会话补列 | `notifications` 增加 `severity` / `rule_kind` / `day` / `pledge_version`，`body` 扩成 TEXT；首次加 `severity` 时按类型回填一次（历史对账结果无法还原，一律 info）；上一版按天合并留下的 `group_key` / `item_count` / `counts` / `last_detail` 会被删除 |
+| 承诺资料 | 新建 `contract_pledges`，每次修改追加一版；图片落在 `UPLOAD_DIR` |
 
 ## 部署（未完成）
 
