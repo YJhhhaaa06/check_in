@@ -5,7 +5,7 @@ export const STATE_LABELS: Record<string, string> = {
   missing: '未提交',
   defaulted: '未提交违约',
   settled: '已结算',
-  abandoned: '已放弃',
+  abandoned: '已和平退出',
   archived: '已归档',
 }
 
@@ -23,6 +23,8 @@ export function stateHint(state: string): string {
       return '监督者已能看到你尚未提交，这还不是违约'
     case 'defaulted':
       return '已超过 14 天，视为未提交违约'
+    case 'abandoned':
+      return '合约已和平退出，历史记录保留'
     default:
       return ''
   }
@@ -31,5 +33,6 @@ export function stateHint(state: string): string {
 export function stateTone(state: string): string {
   if (state === 'defaulted') return 'text-red-600'
   if (state === 'missing' || state === 'overdue') return 'text-amber-600'
+  if (state === 'abandoned') return 'text-zinc-500'
   return 'text-zinc-900'
 }

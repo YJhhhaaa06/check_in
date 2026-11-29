@@ -30,6 +30,9 @@ const CATEGORY_LABEL: Record<string, string> = {
 
 const periodStart = computed(() => props.contract.startDate)
 const periodEnd = computed(() => {
+  if (props.contract.status === 'abandoned' && props.contract.abandonedOn) {
+    return props.contract.abandonedOn
+  }
   const d = new Date(props.contract.startDate + 'T00:00:00')
   d.setDate(d.getDate() + props.contract.periodDays - 1)
   return d.toISOString().slice(0, 10)
@@ -123,7 +126,9 @@ async function copyCard() {
 <template>
   <section class="space-y-6">
     <div class="flex items-center justify-between">
-      <h2 class="text-sm font-medium text-zinc-700">月末对账</h2>
+      <h2 class="text-sm font-medium text-zinc-700">
+        {{ contract.status === 'abandoned' ? '最终对账' : '月末对账' }}
+      </h2>
       <button class="text-xs text-zinc-400" @click="emit('close')">返回</button>
     </div>
 

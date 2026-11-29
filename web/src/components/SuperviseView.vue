@@ -29,7 +29,10 @@ onMounted(async () => {
 })
 
 const settled = computed(
-  () => data.value?.submissionState === 'settled' || data.value?.status === 'settled',
+  () =>
+    !!data.value?.verdict ||
+    data.value?.submissionState === 'settled' ||
+    data.value?.status === 'settled',
 )
 const verdictText = computed(() => {
   const v = data.value?.verdict
@@ -57,6 +60,7 @@ const stateClass = computed(() => {
 function supervisorHint(state: string) {
   if (state === 'missing') return '已超过 7 天未提交对账'
   if (state === 'defaulted') return '已超过 14 天未提交，视为违约'
+  if (state === 'abandoned') return '合约已和平退出，历史记录保留'
   return ''
 }
 
@@ -89,7 +93,7 @@ function cellClass(d: DayCell) {
           <p class="text-xs text-zinc-400">你正在监督</p>
           <h1 class="mt-1 text-lg font-semibold tracking-tight">{{ data.title }}</h1>
           <span
-            v-if="data.strict"
+            v-if="data.strict && data.status === 'active'"
             class="mt-2 inline-block rounded-full bg-zinc-900 px-2 py-0.5 text-[10px] font-medium text-white"
           >
             严格模式
@@ -107,7 +111,13 @@ function cellClass(d: DayCell) {
           <p class="mt-2 text-2xl font-semibold" :class="stateClass">
             {{ settled ? verdictText : stateLabel(data.submissionState) }}
           </p>
-          <p v-if="data.deadline" class="mt-2 text-xs text-zinc-400">
+          <p
+            v-if="data.status === 'abandoned' && data.abandonedOn"
+            class="mt-2 text-xs text-zinc-400"
+          >
+            退出于 {{ data.abandonedOn }}
+          </p>
+          <p v-else-if="data.deadline" class="mt-2 text-xs text-zinc-400">
             提交截止 {{ data.deadline }}
           </p>
 
@@ -143,6 +153,12 @@ function cellClass(d: DayCell) {
           :pledge="data.pledge"
           :token="token"
         />
+        <p
+          v-else-if="data.pledgeWithdrawn"
+          class="mt-4 rounded-xl bg-white px-4 py-3 text-xs leading-relaxed text-zinc-400"
+        >
+          承诺资料已随和平退出收回，不再展示当前版本。
+        </p>
 
         <div v-if="data.goals.length" class="mt-7">
           <h2 class="mb-3 text-sm font-medium text-zinc-700">目标</h2>

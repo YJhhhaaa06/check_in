@@ -21,14 +21,35 @@ const showSettlement = ref(false)
 const showEdit = ref(false)
 const extending = ref(false)
 const strictBusy = ref(false)
+const showAbandon = ref(false)
+const abandonReason = ref('')
+const abandoning = ref(false)
 const shareUrl = ref('')
 const shareCopied = ref(false)
 
 const state = computed(() => props.contract.submissionState)
 const todayCell = computed(() => props.contract.calendar.find((d) => d.isToday))
 const isEditable = computed(() => props.contract.status === 'active')
+
+function localDate() {
+  const d = new Date()
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+const hasStarted = computed(() => props.contract.startDate <= localDate())
+const isExitDay = computed(
+  () =>
+    props.contract.status === 'abandoned' &&
+    !!props.contract.abandonedOn &&
+    !!todayCell.value &&
+    props.contract.abandonedOn === todayCell.value.date,
+)
 const isRunning = computed(
-  () => props.contract.status === 'active' && !!todayCell.value && !todayCell.value.isFuture,
+  () =>
+    (props.contract.status === 'active' || isExitDay.value) &&
+    !!todayCell.value &&
+    !todayCell.value.isFuture,
 )
 const showStateBanner = computed(() =>
   ['due', 'overdue', 'missing', 'defaulted'].includes(state.value),
@@ -36,7 +57,30 @@ const showStateBanner = computed(() =>
 const canExtend = computed(
   () => !props.contract.extensionUsed && (state.value === 'due' || state.value === 'overdue'),
 )
-const settlementLabel = computed(() => (showStateBanner.value ? '提交对账' : '月末对账'))
+const finalSettleReady = computed(() => {
+  if (props.contract.status !== 'abandoned') return true
+  return !isExitDay.value
+})
+const settlementLabel = computed(() => {
+  if (props.contract.status === 'abandoned') {
+    return finalSettleReady.value ? '最终对账' : '明天可提交最终对账'
+  }
+  return showStateBanner.value ? '提交对账' : '月末对账'
+})
+const verdictText = computed(() => {
+  switch (props.contract.verdict) {
+    case 'pass':
+      return '通过'
+    case 'overspend':
+      return '超支违约'
+    case 'low_completion':
+      return '完成率违约'
+    case 'both':
+      return '两项都违约'
+    default:
+      return ''
+  }
+})
 
 const pct = computed(() =>
   props.contract.cap > 0
@@ -73,7 +117,7 @@ async function copyShare() {
 }
 
 async function onSettled(_r: SettlementResult) {
-  // 结算后合约状态变为 settled，保留页面让用户看到结果卡片；同时刷新合约与预算
+  // 结算后刷新合约；和平退出的合约状态仍是 abandoned，只更新最终对账结果
   showSettlement.value = true
   try {
     const c = await api.getContract(props.contract.id)
@@ -143,23 +187,39 @@ async function extend() {
   }
 }
 
-async function toggleStrict() {
+async function enableStrict() {
   if (strictBusy.value) return
-  if (
-    props.contract.strict &&
-    !window.confirm('退出严格模式会被监督者看到，确认退出？')
-  ) {
-    return
-  }
   error.value = ''
   strictBusy.value = true
   try {
-    const c = await api.setStrict(props.contract.id, !props.contract.strict)
+    const c = await api.setStrict(props.contract.id, true)
     emit('updated', c)
   } catch (e) {
     error.value = (e as Error).message
   } finally {
     strictBusy.value = false
+  }
+}
+
+function askAbandon() {
+  if (!hasStarted.value) return
+  abandonReason.value = ''
+  error.value = ''
+  showAbandon.value = true
+}
+
+async function confirmAbandon() {
+  if (abandoning.value) return
+  error.value = ''
+  abandoning.value = true
+  try {
+    const c = await api.abandonContract(props.contract.id, abandonReason.value.trim())
+    showAbandon.value = false
+    emit('updated', c)
+  } catch (e) {
+    error.value = (e as Error).message
+  } finally {
+    abandoning.value = false
   }
 }
 </script>
@@ -172,12 +232,51 @@ async function toggleStrict() {
     @settled="onSettled"
   />
   <section v-else class="space-y-7">
+    <div
+      v-if="showAbandon"
+      class="fixed inset-0 z-50 flex items-end justify-center bg-black/30 p-4 sm:items-center"
+    >
+      <div class="w-full max-w-md rounded-2xl bg-white p-5">
+        <h2 class="text-base font-semibold text-zinc-900">和平退出合约</h2>
+        <p class="mt-2 text-xs leading-relaxed text-zinc-500">
+          合约会在今天结束后终止，不能恢复。所有监督者会收到一条 critical
+          通知；承诺资料不会推送，并从监督者页收回。历史打卡、完成率和已解锁额度保持冻结。
+        </p>
+        <textarea
+          v-model="abandonReason"
+          rows="3"
+          maxlength="200"
+          placeholder="想对监督者说的话（可选，默认：因为各种原因，我不玩了）"
+          class="mt-3 w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm text-zinc-800 outline-none focus:border-zinc-400"
+        />
+        <p v-if="error" class="mt-2 text-xs text-red-600">{{ error }}</p>
+        <div class="mt-4 flex justify-end gap-3">
+          <button
+            type="button"
+            class="text-xs text-zinc-500 disabled:opacity-40"
+            :disabled="abandoning"
+            @click="showAbandon = false"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            class="rounded-full bg-zinc-900 px-4 py-1.5 text-xs font-medium text-white disabled:opacity-40"
+            :disabled="abandoning"
+            @click="confirmAbandon"
+          >
+            {{ abandoning ? '退出中…' : '确认和平退出' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
     <div>
       <div class="flex items-start justify-between gap-3">
         <div class="min-w-0">
           <p class="truncate text-sm text-zinc-500">{{ contract.title }}</p>
           <span
-            v-if="contract.strict"
+            v-if="contract.strict && contract.status === 'active'"
             class="mt-1 inline-block rounded-full bg-zinc-900 px-2 py-0.5 text-[10px] font-medium text-white"
           >
             严格模式
@@ -204,6 +303,19 @@ async function toggleStrict() {
           :style="{ width: pct + '%' }"
         />
       </div>
+    </div>
+
+    <div v-if="contract.status === 'abandoned'" class="rounded-xl bg-white px-4 py-3">
+      <p class="text-sm font-medium text-zinc-700">已和平退出</p>
+      <p class="mt-1 text-xs leading-relaxed text-zinc-500">
+        退出于 {{ contract.abandonedOn }}。{{
+          isExitDay ? '今天仍是最后一天，明天起终止。' : '历史记录已冻结。'
+        }}
+      </p>
+      <p v-if="contract.settled && contract.verdict" class="mt-1 text-xs text-zinc-500">
+        最终对账：{{ verdictText }}
+      </p>
+      <p v-else class="mt-1 text-xs text-zinc-400">最终对账 · 未提交</p>
     </div>
 
     <PledgeCard
@@ -345,11 +457,20 @@ async function toggleStrict() {
         <div class="min-w-0">
           <p class="text-sm font-medium text-zinc-700">严格模式</p>
           <p class="mt-1 text-xs leading-relaxed text-zinc-400">
-            增删目标、改额度会通知监督者；退出也会被看到。
+            <template v-if="contract.strict">
+              严格模式不能直接关闭；和平退出会结束合约并通知监督者。
+            </template>
+            <template v-else>
+              开启后，增删目标、改额度会通知监督者；开启后不能直接关闭。
+            </template>
             <span v-if="!authenticated">登录并分享给好友后，变更才会通知到人。</span>
           </p>
         </div>
+        <span v-if="contract.strict && !hasStarted" class="shrink-0 text-xs text-zinc-400">
+          开始后可退出
+        </span>
         <button
+          v-else
           type="button"
           class="shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-30"
           :class="
@@ -358,11 +479,19 @@ async function toggleStrict() {
               : 'bg-zinc-900 text-white'
           "
           :disabled="strictBusy"
-          @click="toggleStrict"
+          @click="contract.strict ? askAbandon() : enableStrict()"
         >
-          {{ strictBusy ? '处理中…' : contract.strict ? '退出' : '开启' }}
+          {{ strictBusy ? '处理中…' : contract.strict ? '和平退出' : '开启' }}
         </button>
       </div>
+      <button
+        v-if="!contract.strict && hasStarted"
+        type="button"
+        class="mt-3 text-xs text-zinc-400 underline underline-offset-2"
+        @click="askAbandon"
+      >
+        和平退出合约
+      </button>
     </div>
 
     <p v-if="error" class="text-center text-sm text-red-600">{{ error }}</p>
@@ -389,7 +518,8 @@ async function toggleStrict() {
     </div>
 
     <button
-      class="w-full rounded-xl border border-zinc-300 bg-white py-3.5 text-sm font-medium text-zinc-700"
+      class="w-full rounded-xl border border-zinc-300 bg-white py-3.5 text-sm font-medium text-zinc-700 disabled:opacity-40"
+      :disabled="contract.status === 'abandoned' && !finalSettleReady"
       @click="showSettlement = true"
     >
       {{ settlementLabel }}
@@ -403,24 +533,26 @@ async function toggleStrict() {
       开始新合约
     </button>
 
-    <SharePanel
-      v-if="authenticated"
-      :contract-id="contract.id"
-      @open-friends="emit('openFriends')"
-    />
+    <template v-if="isEditable">
+      <SharePanel
+        v-if="authenticated"
+        :contract-id="contract.id"
+        @open-friends="emit('openFriends')"
+      />
 
-    <div v-if="!shareUrl">
-      <button class="w-full text-xs text-zinc-400 underline" @click="invite">
-        生成免登录只读链接
-      </button>
-    </div>
-    <div v-else class="rounded-xl bg-white px-4 py-4">
-      <p class="text-xs text-zinc-500">免登录只读链接，发给愿意监督你的人</p>
-      <p class="mt-2 break-all text-xs text-zinc-700">{{ shareUrl }}</p>
-      <button class="mt-3 text-xs font-medium text-zinc-900 underline" @click="copyShare">
-        {{ shareCopied ? '已复制' : '复制链接' }}
-      </button>
-    </div>
+      <div v-if="!shareUrl">
+        <button class="w-full text-xs text-zinc-400 underline" @click="invite">
+          生成免登录只读链接
+        </button>
+      </div>
+      <div v-else class="rounded-xl bg-white px-4 py-4">
+        <p class="text-xs text-zinc-500">免登录只读链接，发给愿意监督你的人</p>
+        <p class="mt-2 break-all text-xs text-zinc-700">{{ shareUrl }}</p>
+        <button class="mt-3 text-xs font-medium text-zinc-900 underline" @click="copyShare">
+          {{ shareCopied ? '已复制' : '复制链接' }}
+        </button>
+      </div>
+    </template>
   </section>
 
   <EditContractModal

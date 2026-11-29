@@ -218,7 +218,7 @@ async function submit() {
       <span>
         <span class="block text-sm font-medium text-zinc-700">严格模式</span>
         <span class="mt-1 block text-xs leading-relaxed text-zinc-500">
-          开启后，增删目标、改额度、改合约名都会通知监督者；退出严格模式也会被通知。
+          开启后，增删目标、改额度、改合约名都会通知监督者；严格模式不能直接关闭，只能和平退出合约。
         </span>
       </span>
     </label>

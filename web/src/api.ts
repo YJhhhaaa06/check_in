@@ -41,6 +41,9 @@ export interface Contract {
   strict: boolean
   deadline: string
   extensionUsed: boolean
+  abandonedOn?: string
+  settled?: boolean
+  verdict?: string
   submissionState: string
   unlocked: number
   cap: number
@@ -336,6 +339,12 @@ export const api = {
       body: JSON.stringify({ enabled }),
     }),
 
+  abandonContract: (id: number, reason?: string) =>
+    request<Contract>(`/api/contracts/${id}/abandon`, {
+      method: 'POST',
+      body: JSON.stringify({ reason: reason ?? '' }),
+    }),
+
   useExtension: (id: number) =>
     request<Contract>(`/api/contracts/${id}/extension`, { method: 'POST' }),
 
@@ -375,6 +384,7 @@ export interface SharedView {
   totalQuota: number
   earned: number
   pledge?: Pledge
+  pledgeWithdrawn?: boolean
   possible: number
   todayEarned: number
   todayPossible: number
@@ -382,6 +392,7 @@ export interface SharedView {
   status: string
   strict: boolean
   deadline: string
+  abandonedOn?: string
   submissionState: string
   verdict: string
   totalSpent: number
