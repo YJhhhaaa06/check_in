@@ -25,6 +25,7 @@ func registerRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/messages/{peerId}", requireUser(http.HandlerFunc(handleGetThread)))
 	mux.Handle("POST /api/messages/{peerId}/read", requireUser(http.HandlerFunc(handleReadThread)))
 	mux.Handle("POST /api/notifications/{id}/read", requireUser(http.HandlerFunc(handleReadNotification)))
+	mux.Handle("GET /api/notifications/{id}/pledge-image", requireUser(http.HandlerFunc(handleNotificationPledgeImage)))
 	mux.Handle("GET /api/contracts", withUser(http.HandlerFunc(handleListContracts)))
 	mux.Handle("POST /api/contracts", withUser(http.HandlerFunc(handleCreateContract)))
 	mux.Handle("GET /api/contracts/{id}", withUser(http.HandlerFunc(handleGetContract)))

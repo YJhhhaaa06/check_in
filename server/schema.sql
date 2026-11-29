@@ -161,7 +161,7 @@ CREATE TABLE IF NOT EXISTS supervisors (
 CREATE TABLE IF NOT EXISTS notifications (
   id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   user_id     BIGINT UNSIGNED NOT NULL COMMENT '接收者',
-  type        VARCHAR(32)     NOT NULL COMMENT 'friend_request/friend_accepted/contract_shared/contract_settled/contract_rule_changed/contract_due 等',
+  type        VARCHAR(32)     NOT NULL COMMENT 'friend_request/friend_accepted/contract_shared/contract_settled/contract_rule_changed/contract_supervisor_removed/contract_due 等',
   severity    VARCHAR(16)     NOT NULL DEFAULT 'info' COMMENT 'info/warn/critical；critical 需单独确认',
   actor_id    BIGINT UNSIGNED NOT NULL COMMENT '触发者，也就是会话的另一方；0 表示系统通知',
   contract_id BIGINT UNSIGNED NULL,

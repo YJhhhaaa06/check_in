@@ -342,16 +342,21 @@ func handleUnshareContract(w http.ResponseWriter, r *http.Request) {
 		removed = "好友"
 	}
 
-	if _, err := db.Exec(
+	res, err := db.Exec(
 		"DELETE FROM contract_shares WHERE contract_id = ? AND user_id = ?",
 		contractID, userID,
-	); err != nil {
+	)
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "取消分享失败")
 		return
 	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
 	if strict == 1 {
-		notifyRuleChange(contractID, me, currentAuth(r).Account, title,
-			fmt.Sprintf("把 %s 移出监督者", removed), severityCritical, latestPledgeImageVersion(contractID))
+		notifySupervisorRemoved(contractID, me, currentAuth(r).Account, title,
+			userID, removed, latestPledgeImageVersion(contractID))
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

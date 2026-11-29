@@ -245,6 +245,33 @@ func handlePledgeImage(w http.ResponseWriter, r *http.Request) {
 	servePledgeImage(w, r, id, version)
 }
 
+// handleNotificationPledgeImage 按通知收件人鉴权，供被移除的监督者查看通知里附带的资料。
+func handleNotificationPledgeImage(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "通知 ID 无效")
+		return
+	}
+	var contractID, version sql.NullInt64
+	err = db.QueryRow(
+		`SELECT contract_id, pledge_version FROM notifications
+		  WHERE id = ? AND user_id = ?`, id, currentUser(r),
+	).Scan(&contractID, &version)
+	if err == sql.ErrNoRows {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取通知失败")
+		return
+	}
+	if !contractID.Valid || !version.Valid {
+		http.NotFound(w, r)
+		return
+	}
+	servePledgeImage(w, r, contractID.Int64, int(version.Int64))
+}
+
 // handleSharedPledgeImage 供免登录监督页使用，token 与合约一一对应。
 func handleSharedPledgeImage(w http.ResponseWriter, r *http.Request) {
 	var contractID int64

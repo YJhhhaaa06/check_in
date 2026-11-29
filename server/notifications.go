@@ -388,6 +388,23 @@ func notifyRuleChange(contractID, actorID int64, actorAccount, contractTitle, de
 	notifyContractSupervisors(contractID, actorID, "contract_rule_changed", severity, body, pledgeVersion)
 }
 
+// notifySupervisorRemoved 在严格模式下把「移出监督者」推给被移除者本人与剩余监督者。
+// 被移除者已经失去合约访问权，但这条通知附带的承诺资料仍按通知收件人鉴权。
+func notifySupervisorRemoved(contractID, actorID int64, actorAccount, title string, removedID int64, removedAccount string, pledgeVersion int) {
+	body := fmt.Sprintf("%s 修改了合约「%s」：把 %s 移出监督者", actorText(actorAccount), title, removedAccount)
+	if pledgeVersion > 0 {
+		body += "。附上合约所有者预先上传的承诺资料"
+	}
+	insertContractEvent(contractID, "rule_changed", "", body)
+	notifyContractSupervisors(contractID, actorID, "contract_rule_changed", severityCritical, body, pledgeVersion)
+
+	removedBody := fmt.Sprintf("%s 把你移出了合约「%s」的监督者，你不能再查看合约详情。", actorText(actorAccount), title)
+	if pledgeVersion > 0 {
+		removedBody += "这条消息附带的承诺资料由合约所有者预先上传。"
+	}
+	createNotificationWithPledge(removedID, "contract_supervisor_removed", severityCritical, actorID, contractID, removedBody, pledgeVersion)
+}
+
 func notifyContractSupervisors(contractID, actorID int64, kind, severity, body string, pledgeVersion int) {
 	rows, err := db.Query("SELECT user_id FROM contract_shares WHERE contract_id = ?", contractID)
 	if err != nil {
