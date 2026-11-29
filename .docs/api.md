@@ -26,6 +26,7 @@
 | GET | `/api/messages/{peerId}` | 会话详情：消息按自然日分组，附当天的规则改动汇总 |
 | POST | `/api/messages/{peerId}/read` | 打开会话，普通消息标已读，跳过 critical |
 | POST | `/api/notifications/{id}/read` | 确认单条 critical |
+| GET | `/api/notifications/{id}/pledge-image` | 通知附带的承诺图片，按通知收件人鉴权 |
 | GET | `/api/contracts` | 我的合约，按起始日倒序；不含 archived |
 | POST | `/api/contracts` | 创建合约（合约名 / 初始额度 / 周期 / 起始日 / 严格 / 目标列表） |
 | GET | `/api/contracts/{id}` | 合约详情（目标、日历、额度、提交状态） |
@@ -71,8 +72,9 @@
 `days` 形如 `{day, summary, items}`：`summary` 只统计当天的规则改动，`items` 是逐条消息
 `{id, type, severity, body, contractId, createdAt, read}`。
 
-- `severity` 三档：`critical`（未提交违约、对账非通过、退出严格模式、移出监督者）、`warn`（D+3 逾期、D+7 未提交）、`info`（其余）。
+- `severity` 三档：`critical`（未提交违约、对账非通过、退出严格模式、移出监督者、被移出监督者本人的通知）、`warn`（D+3 逾期、D+7 未提交）、`info`（其余）。
 - 打开会话即把该会话的普通消息标为已读；`critical` 只能通过 `POST /api/notifications/{id}/read` 逐条确认。
+- 严格模式下移除监督者会发两条消息：剩余监督者收到「把 X 移出监督者」，被移除者本人收到 `contract_supervisor_removed`；两条都附当时的承诺图片。被移除者已失去合约访问权，消息里的合约入口不可点，但图片仍可按通知 ID 查看。
 - 会话长度取决于有往来的对象数，与事件条数无关：被监督者怎么改规则，会话列表都只有一行。规则改动在会话内仍逐条展示，同一天的那几条前面加一行「改了 N 处」的汇总。
 - 徽标用 `unreadThreads`（未读会话数），不是未读消息数。
 - 会话详情只取最近 100 条，暂无分页。
@@ -83,5 +85,5 @@
 旧版本永久保留，`GET /api/contracts/{id}` 与监督视图都带 `pledge: {version, text, hasImage, updatedAt}`。
 
 - 首次填写不推送；之后在严格模式下修改算 `critical`，消息正文带上修改前的文字，`pledgeVersion` 指向修改前那一版（有图时才有值）。
-- 违约、退出严格模式、移出监督者的消息会附带当时的**最新一版**承诺图片，同样用 `pledgeVersion`。
-- 图片不放静态目录，只走上面两个鉴权路由：session 判断是否为所有者或已分享监督者，token 直接绑定合约。
+- 违约、退出严格模式、移出监督者的消息会附带当时的**最新一版**承诺图片，同样用 `pledgeVersion`；移除监督者时，被移除者本人和剩余监督者各收到一条。
+- 图片不放静态目录，只走三个鉴权路由：合约图片按 session 判断是否为所有者或已分享监督者，免登录链接按 token 绑定合约，消息里的图片按通知收件人鉴权。
