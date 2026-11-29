@@ -1,0 +1,189 @@
+package main
+
+import (
+	"database/sql"
+	"time"
+)
+
+// ---------- 合约视图 ----------
+
+type contractRow struct {
+	ID              int64  `json:"id"`
+	Title           string `json:"title"`
+	PeriodDays      int    `json:"periodDays"`
+	StartDate       string `json:"startDate"`
+	InitialQuota    int64  `json:"initialQuota"` // 分
+	Status          string `json:"status"`
+	Strict          bool   `json:"strict"`
+	Deadline        string `json:"deadline"`
+	ExtensionUsed   bool   `json:"extensionUsed"`
+	SubmissionState string `json:"submissionState"`
+}
+
+// goalView 是目标在「今天」和「明天」两个时点的状态。
+// 次日生效的改动必须能被看见，否则用户既看不到新增目标，也无法再修改它。
+type goalView struct {
+	Key          string `json:"key"`
+	Name         string `json:"name"`
+	DailyQuota   int64  `json:"dailyQuota"`   // 今天生效的额度；今天未生效则为 0
+	ActiveToday  bool   `json:"activeToday"`  // 今天是否要求完成
+	CheckedToday bool   `json:"checkedToday"` // 今天是否已勾选
+	DoneDays     int    `json:"doneDays"`
+	PastDays     int    `json:"pastDays"`
+	PendingFrom  string `json:"pendingFrom,omitempty"`  // 明天起生效的日期
+	PendingQuota int64  `json:"pendingQuota,omitempty"` // 明天起生效的额度
+	EndsToday    bool   `json:"endsToday"`              // 今天仍需完成，明天起不再要求
+}
+
+type contractView struct {
+	contractRow
+	TotalQuota     int64      `json:"totalQuota"`  // B，分
+	DailyUnlock    int64      `json:"dailyUnlock"` // 今天的每日解锁，分
+	Unlocked       int64      `json:"unlocked"`    // 分
+	Cap            int64      `json:"cap"`         // 分，等于 TotalQuota
+	Lost           int64      `json:"lost"`        // 分
+	Earned         int64      `json:"earned"`      // 分，已过完整天数赚到
+	Possible       int64      `json:"possible"`    // 分，同期应赚到
+	CompletionRate int        `json:"completionRate"`
+	FullDays       int        `json:"fullDays"`
+	Elapsed        int        `json:"elapsed"`
+	FinishedDays   int        `json:"finishedDays"`
+	TodayEarned    int64      `json:"todayEarned"`
+	TodayPossible  int64      `json:"todayPossible"`
+	Goals          []goalView `json:"goals"`
+	Calendar       []dayCell  `json:"calendar"`
+}
+
+// buildGoalViews 汇总每个目标今天与明天的状态。按 goal_key 去重，只展示今天或明天仍生效的目标。
+func buildGoalViews(goals []goalVersion, checkins map[string]dayCheckins,
+	st contractStats, ref, endDate, today time.Time) []goalView {
+
+	next := ref.AddDate(0, 0, 1)
+	nextValid := !next.After(endDate)
+	todayKey := today.Format("2006-01-02")
+
+	type agg struct {
+		last  *goalVersion
+		today *goalVersion
+		next  *goalVersion
+	}
+	order := make([]string, 0, len(goals))
+	byKey := make(map[string]*agg, len(goals))
+	for i := range goals {
+		g := &goals[i]
+		a := byKey[g.Key]
+		if a == nil {
+			a = &agg{}
+			byKey[g.Key] = a
+			order = append(order, g.Key)
+		}
+		a.last = g
+		if g.covers(ref) {
+			a.today = g
+		}
+		if nextValid && g.covers(next) {
+			a.next = g
+		}
+	}
+
+	list := make([]goalView, 0, len(order))
+	for _, key := range order {
+		a := byKey[key]
+		if a.today == nil && a.next == nil {
+			continue // 已经结束的目标不再展示
+		}
+		v := goalView{
+			Key:      key,
+			Name:     a.last.Name,
+			DoneDays: st.GoalDone[key],
+			PastDays: st.GoalPast[key],
+		}
+		if a.today != nil {
+			v.ActiveToday = true
+			v.DailyQuota = a.today.Quota
+			v.CheckedToday = checkins[todayKey][key] > 0
+		}
+		switch {
+		case a.today == nil:
+			// 新增的目标，明天起生效
+			v.PendingFrom = next.Format("2006-01-02")
+			v.PendingQuota = a.next.Quota
+		case a.next == nil && nextValid:
+			// 明天不再生效：今天仍要完成
+			v.EndsToday = true
+		case a.next != nil && a.next.ID != a.today.ID:
+			// 明天换了一条版本：额度变了
+			v.PendingFrom = next.Format("2006-01-02")
+			v.PendingQuota = a.next.Quota
+		}
+		list = append(list, v)
+	}
+	return list
+}
+
+func loadContractView(userID, contractID int64) (*contractView, error) {
+	var c contractRow
+	var start time.Time
+	var strict int
+	var extended sql.NullTime
+	err := db.QueryRow(
+		`SELECT id, title, period_days, start_date, initial_quota,
+		        status, strict, extended_due_date
+		   FROM contracts WHERE id = ? AND user_id = ?`, contractID, userID,
+	).Scan(&c.ID, &c.Title, &c.PeriodDays, &start, &c.InitialQuota, &c.Status, &strict, &extended)
+	if err != nil {
+		return nil, err
+	}
+	c.StartDate = start.Format("2006-01-02")
+	c.Strict = strict == 1
+	c.ExtensionUsed = extended.Valid
+
+	endDate := start.AddDate(0, 0, c.PeriodDays-1)
+	dueDate := endDate
+	if extended.Valid {
+		dueDate = extended.Time
+	}
+	c.Deadline = dueDate.Format("2006-01-02")
+	c.SubmissionState = submissionState(c.Status, endDate, dueDate, todayDate())
+
+	goals, err := loadGoals(contractID)
+	if err != nil {
+		return nil, err
+	}
+	checkins, err := loadCheckins(contractID)
+	if err != nil {
+		return nil, err
+	}
+
+	today := todayDate()
+	st := computeStats(start, endDate, c.InitialQuota, goals, checkins, today)
+
+	// 目标列表跟着「参考日」走：未开始时看首日，结束后看末日，便于翻历史。
+	ref := today
+	if ref.Before(start) {
+		ref = start
+	}
+	if ref.After(endDate) {
+		ref = endDate
+	}
+	list := buildGoalViews(goals, checkins, st, ref, endDate, today)
+
+	return &contractView{
+		contractRow:    c,
+		TotalQuota:     st.TotalQuota,
+		DailyUnlock:    st.DailyUnlock,
+		Unlocked:       st.Unlocked,
+		Cap:            st.TotalQuota,
+		Lost:           st.Lost,
+		Earned:         st.EarnedSum,
+		Possible:       st.PossibleSum,
+		CompletionRate: st.CompletionRate,
+		FullDays:       st.FullDays,
+		Elapsed:        st.Elapsed,
+		FinishedDays:   st.FinishedDays,
+		TodayEarned:    st.TodayEarned,
+		TodayPossible:  st.TodayPossible,
+		Goals:          list,
+		Calendar:       st.Calendar,
+	}, nil
+}

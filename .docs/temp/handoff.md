@@ -230,11 +230,15 @@ npm run dev
 
 | 文件 | 职责 |
 | --- | --- |
-| `main.go` | 入口、路由注册 |
+| `main.go` | 入口、通用响应与时间工具 |
 | `db.go` | `dsn()` / `initDB()` / `migrate()`，含多目标数据结构迁移 |
 | `quota.go` | `goalVersion`、`computeStats()`、按天重建额度、月度占用 |
 | `budget.go` | 月预算、按自然月校验、调低预算的下限 |
-| `handlers.go` | 合约视图、创建、逐目标打卡、撤销、合约级对账 |
+| `contract_view.go` | 合约视图组装：目标今天/明天状态、日历、额度汇总 |
+| `contracts.go` | 合约创建 / 列表 / 详情、目标输入校验、周期重叠校验 |
+| `checkins.go` | 逐目标打卡与撤销（只允许今天） |
+| `settlement.go` | 合约级对账与最近结算读取 |
+| `routes.go` | 路由注册表 |
 | `contract_rules.go` | 改合约名、目标增删改、严格模式、延期 |
 | `shares.go` | 免登录监督链接、合约分享、我监督的与只读视图 |
 | `notifications.go` | 站内通知、规则变更文案 |
