@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { api, type DayCell, type SharedView } from '../api'
 import { yuan } from '../lib/money'
 import { stateLabel, stateTone } from '../lib/state'
+import PledgeCard from './PledgeCard.vue'
 
 const props = defineProps<{ token?: string; contractId?: number; showBack?: boolean }>()
 const emit = defineEmits<{ back: [] }>()
@@ -134,6 +135,14 @@ function cellClass(d: DayCell) {
             </span>
           </p>
         </div>
+
+        <PledgeCard
+          v-if="data.pledge"
+          class="mt-4"
+          :contract-id="contractId ?? 0"
+          :pledge="data.pledge"
+          :token="token"
+        />
 
         <div v-if="data.goals.length" class="mt-7">
           <h2 class="mb-3 text-sm font-medium text-zinc-700">目标</h2>

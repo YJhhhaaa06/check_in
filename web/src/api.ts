@@ -22,6 +22,13 @@ export interface DayCell {
   missed: boolean
 }
 
+export interface Pledge {
+  version: number
+  text: string
+  hasImage: boolean
+  updatedAt: string
+}
+
 export interface Contract {
   id: number
   title: string
@@ -48,6 +55,7 @@ export interface Contract {
   todayPossible: number
   goals: Goal[]
   calendar: DayCell[]
+  pledge?: Pledge
 }
 
 export interface GoalInput {
@@ -61,6 +69,17 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     headers: { 'Content-Type': 'application/json' },
     ...init,
   })
+  const data: unknown = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    const msg = (data as { error?: string }).error
+    throw new Error(msg || `请求失败（${res.status}）`)
+  }
+  return data as T
+}
+
+// 上传图片用 multipart，不能复用上面的 JSON 头
+async function requestForm<T>(url: string, form: FormData, method = 'POST'): Promise<T> {
+  const res = await fetch(url, { method, credentials: 'include', body: form })
   const data: unknown = await res.json().catch(() => ({}))
   if (!res.ok) {
     const msg = (data as { error?: string }).error
@@ -137,6 +156,7 @@ export interface MessageItem {
   severity: string
   body: string
   contractId?: number
+  pledgeVersion?: number
   createdAt: number
   read: boolean
 }
@@ -282,6 +302,17 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  savePledge: (id: number, payload: { text: string; image?: File | null; removeImage?: boolean }) => {
+    const form = new FormData()
+    form.append('text', payload.text)
+    if (payload.image) form.append('image', payload.image)
+    if (payload.removeImage) form.append('removeImage', 'true')
+    return requestForm<Contract>(`/api/contracts/${id}/pledge`, form, 'PUT')
+  },
+
+  pledgeImageUrl: (id: number, version?: number) =>
+    `/api/contracts/${id}/pledge/image${version ? `?version=${version}` : ''}`,
+
   addGoal: (id: number, payload: GoalInput) =>
     request<Contract>(`/api/contracts/${id}/goals`, {
       method: 'POST',
@@ -341,6 +372,7 @@ export interface SharedView {
   cap: number
   totalQuota: number
   earned: number
+  pledge?: Pledge
   possible: number
   todayEarned: number
   todayPossible: number

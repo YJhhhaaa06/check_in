@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { MessageItem, ThreadDetail } from '../api'
+import { api, type MessageItem, type ThreadDetail } from '../api'
 
 const props = defineProps<{ detail: ThreadDetail }>()
 const emit = defineEmits<{ back: []; confirm: [number]; openContract: [number] }>()
@@ -115,6 +115,12 @@ function openContract(item: MessageItem) {
               @click="openContract(item)"
             >
               <span class="block text-sm leading-relaxed text-zinc-700">{{ item.body }}</span>
+              <img
+                v-if="item.pledgeVersion && item.contractId"
+                :src="api.pledgeImageUrl(item.contractId, item.pledgeVersion)"
+                alt="承诺资料图片"
+                class="mt-2 max-h-56 w-full rounded-lg object-cover"
+              />
             </button>
           </div>
           <div class="mt-1 flex items-center justify-between gap-3 pl-4">

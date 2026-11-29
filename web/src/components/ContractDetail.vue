@@ -4,6 +4,7 @@ import { api, type BudgetInfo, type Contract, type DayCell, type Goal, type Sett
 import { yuan } from '../lib/money'
 import { stateHint, stateLabel, stateTone } from '../lib/state'
 import EditContractModal from './EditContractModal.vue'
+import PledgeCard from './PledgeCard.vue'
 import SettlementPanel from './SettlementPanel.vue'
 import SharePanel from './SharePanel.vue'
 
@@ -204,6 +205,13 @@ async function toggleStrict() {
         />
       </div>
     </div>
+
+    <PledgeCard
+      :contract-id="contract.id"
+      :pledge="contract.pledge"
+      :editable="isEditable"
+      @saved="(c) => emit('updated', c)"
+    />
 
     <div v-if="showStateBanner" class="rounded-xl bg-white px-4 py-3">
       <div class="flex items-center justify-between gap-3">
