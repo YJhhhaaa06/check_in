@@ -313,6 +313,8 @@ export const api = {
   pledgeImageUrl: (id: number, version?: number) =>
     `/api/contracts/${id}/pledge/image${version ? `?version=${version}` : ''}`,
 
+  notificationPledgeImageUrl: (id: number) => `/api/notifications/${id}/pledge-image`,
+
   addGoal: (id: number, payload: GoalInput) =>
     request<Contract>(`/api/contracts/${id}/goals`, {
       method: 'POST',

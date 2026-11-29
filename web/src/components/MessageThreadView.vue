@@ -38,8 +38,14 @@ function dot(item: MessageItem) {
   return 'bg-zinc-400'
 }
 
+// 被移出监督者后已失去合约访问权，只有这条通知和附带的资料图片还能看
+function canOpenContract(item: MessageItem) {
+  return !!item.contractId && item.type !== 'contract_supervisor_removed'
+}
+
 function openContract(item: MessageItem) {
-  if (item.contractId) emit('openContract', item.contractId)
+  if (!canOpenContract(item) || !item.contractId) return
+  emit('openContract', item.contractId)
 }
 </script>
 
@@ -110,14 +116,14 @@ function openContract(item: MessageItem) {
             <button
               type="button"
               class="min-w-0 flex-1 text-left"
-              :class="item.contractId ? 'transition hover:text-zinc-900' : 'cursor-default'"
-              :disabled="!item.contractId"
+              :class="canOpenContract(item) ? 'transition hover:text-zinc-900' : 'cursor-default'"
+              :disabled="!canOpenContract(item)"
               @click="openContract(item)"
             >
               <span class="block text-sm leading-relaxed text-zinc-700">{{ item.body }}</span>
               <img
-                v-if="item.pledgeVersion && item.contractId"
-                :src="api.pledgeImageUrl(item.contractId, item.pledgeVersion)"
+                v-if="item.pledgeVersion"
+                :src="api.notificationPledgeImageUrl(item.id)"
                 alt="承诺资料图片"
                 class="mt-2 max-h-56 w-full rounded-lg object-cover"
               />
