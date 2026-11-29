@@ -1,8 +1,7 @@
 # 会话交接
 
 > 只记录「当前状态 / 最近改动 / 未验证项 / 下一步」。
-> 环境与启动见 [ops.md](ops.md)，接口见 [api.md](api.md)，产品与决策见 [prd/](prd/)。
-> 数据模型与金额约定暂存在本文，待迁入 `architecture.md`。
+> 环境与启动见 [ops.md](ops.md)，接口见 [api.md](api.md)，数据模型与代码组织见 [architecture.md](architecture.md)，产品与决策见 [prd/](prd/)。
 
 最后更新 2026-11-29。
 
@@ -30,6 +29,7 @@
 
 ## 二、最近改动
 
+- 新增 [architecture.md](architecture.md)，承接数据模型、额度模型、目标版本化、提交状态机、金额约定与代码组织；本文件只保留会话交接。
 - `server/handlers.go`（729 行）按职责拆成 `contract_view.go`、`contracts.go`、`checkins.go`、`settlement.go`；路由表移到 `routes.go`，`main.go` 只留入口与通用工具。
 - 建立文档分工：新增根 `README.md`、`.docs/ops.md`、`.docs/api.md`；本文件从 `.docs/temp/` 移到 `.docs/` 并瘦身；`prd/03-mvp.md` 冻结为历史规划。
 
@@ -45,39 +45,7 @@
 - 浏览器已验证：注册、设预算、建合约、打卡 / 撤销、待生效目标的增删改。
 - 未验证：账单上传与对账的人工走查、生产部署、通知聚合。
 
-## 四、领域与数据要点（待迁入 architecture.md）
-
-| 表 | 说明 |
-| --- | --- |
-| `users.monthly_budget` | 每月可花 `M`，分；折合每天 `M ÷ 30` |
-| `contracts` | `title` 是合约名；`period_days` 1–90；`initial_quota` 创建后不可改 |
-| `contract_goals` | 目标版本：`goal_key` 相同的多行是同一目标的历史版本，`effective_from/to` 互不重叠；`effective_to IS NULL` 表示仍然有效 |
-| `checkins` | 唯一键 `(contract_id, goal_key, checkin_date)`；`quota` 是打卡当时的额度快照 |
-
-重建任意一天的「应解锁」：取当天生效的所有目标版本，求和；因为版本不重叠，一天只会命中每个 key 的一条。
-
-目标变更语义：
-
-- 新增：`effective_from = 明天`
-- 改额度：当前版本 `effective_to = 今天`，新版本从明天开始
-- 删目标：删除 `effective_from > 今天` 的版本，其余 `effective_to = 今天`
-- 改名：直接改该 key 所有行的 `name`
-- 同一天连续改两次额度会落在同一条「明天生效」的版本上，不会产生两条重叠版本
-
-合约视图里的目标同时给出两个时点：
-
-| 字段 | 含义 |
-| --- | --- |
-| `activeToday` | 今天是否要求完成；新增但明天才生效的目标为 `false` |
-| `dailyQuota` | 今天生效的额度；今天未生效时为 0 |
-| `pendingFrom` / `pendingQuota` | 明天起生效的日期与额度，用于展示和编辑 |
-| `endsToday` | 今天仍需完成，明天起不再要求（删除中的目标） |
-
-编辑弹窗用 `pendingQuota` 作为初始值，所以连续改两次看到的是上一次的结果，而不是跳回旧值。
-
-金额约定：全链路整数「分」。MySQL `BIGINT`、Go `int64`、JSON 整数分；前端请求时 `元 × 100`，展示用 `web/src/lib/money.ts` 的 `yuan()`。
-
-## 五、已知问题
+## 四、已知问题
 
 - **31 天的月份会多发出约 3%**：日均口径按 `M ÷ 30` 校验，31 天的月份实际可解锁 31 天。
 - **通知没有聚合**：严格模式下每次增删改目标都是一条推送，同一天多次改动会刷屏；后续按好友 / 按天合并。
@@ -95,13 +63,9 @@
 - 部署时 `/s/*` 与 `/f/*` 都需要 SPA fallback 到 `index.html`。
 - 打卡日期由服务端取今天，前端不传日期，不要改。
 
-## 六、下一步
+## 五、下一步
 
 1. 通知聚合：同一好友 / 同一自然日的规则变更合并成一条
 2. 生产部署（Go 单二进制 + nginx 反代 + `/s/*`、`/f/*` SPA fallback）
 3. 人工走查账单上传与对账
-4. 视产品节奏补手动记账与冷静期倒计时
-
-## 七、代码
-
-按领域分文件：`server/` 下 `contract_view.go`（视图组装）、`contracts.go`（创建 / 列表 / 详情）、`checkins.go`、`settlement.go`、`contract_rules.go`（目标增删改 / 严格模式 / 延期）、`quota.go`（额度计算）、`budget.go`、`shares.go`、`notifications.go`、`milestones.go`、`auth.go`、`friends.go`、`friend_invites.go`、`db.go`；路由在 `routes.go`。前端在 `web/src/`，主要面板在 `components/`。
+4. 视产品节奏补手动记账、截图证据与冷静期倒计时
