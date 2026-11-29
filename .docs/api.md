@@ -1,0 +1,57 @@
+# 接口清单
+
+> 后端 Go 服务，统一 `/api` 前缀；本地开发时 Vite 把 `/api` 代理到 `8080`。
+> 认证用 session cookie：`withUser` 允许游客身份，`requireUser` 要求已登录。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/health` | 健康检查，不需要身份 |
+| POST | `/api/auth/register` | 注册，201；有游客 cookie 时继承游客数据 |
+| POST | `/api/auth/login` | 登录，200 |
+| POST | `/api/auth/logout` | 退出，删除当前会话 |
+| GET | `/api/auth/me` | 当前身份；游客返回 `authenticated:false` |
+| POST | `/api/auth/password` | 修改密码，需登录 |
+| GET | `/api/budget` | 每月可花 / 日均上限 / 本月已占用 / 剩余 |
+| PUT | `/api/budget` | 设置月预算；不能低于已承诺月份的占用 |
+| GET | `/api/friends` | 好友列表 |
+| DELETE | `/api/friends/{id}` | 解除好友，同时撤销双方分享 |
+| GET | `/api/friends/requests` | 收到的 / 发出的待处理申请 |
+| POST | `/api/friends/requests` | 按账号精确查找并发送申请 |
+| POST | `/api/friends/requests/{id}/accept` | 接受申请 |
+| POST | `/api/friends/requests/{id}/decline` | 拒绝申请 |
+| POST | `/api/friends/invites` | 生成或复用一条 7 天有效的一次性邀请 |
+| GET | `/api/friends/invites/{token}` | 公开读取邀请人与有效期 |
+| POST | `/api/friends/invites/{token}/accept` | 接受邀请，需登录 |
+| GET | `/api/notifications` | 最近 50 条通知 + 未读数 |
+| POST | `/api/notifications/read` | 全部标记已读 |
+| GET | `/api/contracts` | 我的合约，按起始日倒序；不含 archived |
+| POST | `/api/contracts` | 创建合约（合约名 / 初始额度 / 周期 / 起始日 / 严格 / 目标列表） |
+| GET | `/api/contracts/{id}` | 合约详情（目标、日历、额度、提交状态） |
+| PATCH | `/api/contracts/{id}` | 只改合约名 |
+| POST | `/api/contracts/{id}/goals` | 加目标，明日起生效 |
+| PATCH | `/api/contracts/{id}/goals/{key}` | 改名即时生效，改额度明日起生效 |
+| DELETE | `/api/contracts/{id}/goals/{key}` | 删目标，明日起生效 |
+| POST | `/api/contracts/{id}/checkins` | 批量勾选今天的目标 |
+| DELETE | `/api/contracts/{id}/checkins/{key}` | 撤销今天某个目标的打卡 |
+| POST | `/api/contracts/{id}/strict` | 开启 / 退出严格模式 |
+| POST | `/api/contracts/{id}/extension` | 使用一次延期，截止日 = 当天 + 7 |
+| POST | `/api/contracts/{id}/settlement` | 提交日总额并结算 |
+| GET | `/api/contracts/{id}/settlement` | 读取最近结算 |
+| POST | `/api/contracts/{id}/supervisor` | 生成或复用免登录监督链接 |
+| GET | `/api/contracts/{id}/shares` | 好友及分享状态，仅所有者 |
+| POST | `/api/contracts/{id}/shares` | 分享给某个好友 |
+| DELETE | `/api/contracts/{id}/shares/{userId}` | 撤销分享 |
+| GET | `/api/supervised` | 我监督的合约列表 |
+| GET | `/api/supervised/{id}` | 监督详情，只读 |
+| GET | `/api/share/{token}` | 免登录只读视图，无身份 |
+
+旧的 `POST /api/contracts/{id}/checkin` 已删除，改成上面的 `checkins`。
+
+## 请求体约定
+
+金额一律为整数「分」。
+
+- `POST /api/contracts`：`{title, initialQuota, periodDays, startDate, strict, goals:[{name, dailyQuota}]}`
+- `POST /api/contracts/{id}/checkins`：`{goalKeys: ["..."]}`；只能打卡今天，日期由服务端取
+- `POST /api/contracts/{id}/settlement`：`{dailyTotals: [{date, amount}]}`；只统计周期内的正数金额
+- `PUT /api/budget`：`{monthlyBudget}`；不能低于已承诺月份的占用
