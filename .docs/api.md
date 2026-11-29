@@ -72,7 +72,7 @@
 `days` 形如 `{day, summary, items}`：`summary` 只统计当天的规则改动，`items` 是逐条消息
 `{id, type, severity, body, contractId, createdAt, read}`。
 
-- `severity` 三档：`critical`（未提交违约、对账非通过、退出严格模式、移出监督者、被移出监督者本人的通知）、`warn`（D+3 逾期、D+7 未提交）、`info`（其余）。
+- `severity` 三档：`critical`（未提交违约、对账非通过、退出严格模式、移出监督者、严格模式下修改承诺资料、被移出监督者本人的通知）、`warn`（D+3 逾期、D+7 未提交）、`info`（其余）。
 - 打开会话即把该会话的普通消息标为已读；`critical` 只能通过 `POST /api/notifications/{id}/read` 逐条确认。
 - 严格模式下移除监督者会发两条消息：剩余监督者收到「把 X 移出监督者」，被移除者本人收到 `contract_supervisor_removed`；两条都附当时的承诺图片。被移除者已失去合约访问权，消息里的合约入口不可点，但图片仍可按通知 ID 查看。
 - 会话长度取决于有往来的对象数，与事件条数无关：被监督者怎么改规则，会话列表都只有一行。规则改动在会话内仍逐条展示，同一天的那几条前面加一行「改了 N 处」的汇总。
