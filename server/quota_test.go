@@ -103,6 +103,25 @@ func TestUsageInMonthKeepsInitialInStartMonth(t *testing.T) {
 	}
 }
 
+func TestFinalCeilingEqualsUnlockedAtEnd(t *testing.T) {
+	start := day(2026, 11, 29)
+	end := day(2026, 12, 3)
+	goals := []goalVersion{{Key: "a", Quota: 1000, From: start}}
+	checkins := map[string]dayCheckins{
+		"2026-11-29": {"a": 1000},
+		// 11-30 断签
+		"2026-12-01": {"a": 1000},
+	}
+	st := computeStats(start, end, 500, goals, checkins, end.AddDate(0, 0, 1))
+	ceiling := st.TotalQuota - st.Lost
+	if ceiling != st.Unlocked {
+		t.Fatalf("期末上限 = %d，已解锁 = %d，期望相等", ceiling, st.Unlocked)
+	}
+	if ceiling != 2500 {
+		t.Fatalf("期末上限 = %d，期望 2500", ceiling)
+	}
+}
+
 func TestGoalVersionChangeKeepsHistory(t *testing.T) {
 	start := day(2026, 11, 29)
 	goals := []goalVersion{

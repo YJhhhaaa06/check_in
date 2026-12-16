@@ -94,6 +94,26 @@ func migrate() error {
 		"ALTER TABLE contracts ADD COLUMN abandoned_on DATE NULL AFTER extended_due_date"); err != nil {
 		return err
 	}
+	if err := ensureColumn("contracts", "failed_on",
+		"ALTER TABLE contracts ADD COLUMN failed_on DATE NULL AFTER abandoned_on"); err != nil {
+		return err
+	}
+	if err := ensureColumn("contracts", "failed_spent",
+		"ALTER TABLE contracts ADD COLUMN failed_spent BIGINT NULL AFTER failed_on"); err != nil {
+		return err
+	}
+	if err := ensureColumn("contracts", "failed_unlocked",
+		"ALTER TABLE contracts ADD COLUMN failed_unlocked BIGINT NULL AFTER failed_spent"); err != nil {
+		return err
+	}
+	if err := ensureColumn("contracts", "failed_total_quota",
+		"ALTER TABLE contracts ADD COLUMN failed_total_quota BIGINT NULL AFTER failed_unlocked"); err != nil {
+		return err
+	}
+	if err := ensureColumn("contracts", "failed_ceiling",
+		"ALTER TABLE contracts ADD COLUMN failed_ceiling BIGINT NULL AFTER failed_total_quota"); err != nil {
+		return err
+	}
 
 	if err := ensureIndex("users", "uk_account",
 		"ALTER TABLE users ADD UNIQUE KEY uk_account (account)"); err != nil {

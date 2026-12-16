@@ -24,6 +24,10 @@ type settlementResult struct {
 	Elapsed        int    `json:"elapsed"`
 	Verdict        string `json:"verdict"`
 	Threshold      int    `json:"threshold"`
+	Provisional    bool   `json:"provisional"`  // true=进行中的预对账，不写库、不推送
+	FinalCeiling   int64  `json:"finalCeiling"` // 最终可解锁上限，分
+	Lost           int64  `json:"lost"`         // 已断签损失，分
+	Recoverable    bool   `json:"recoverable"`  // 按当前支出，之后全勤是否还能追回
 }
 
 // handleSettlement 接收客户端聚合后的日总额，做合约级对账。
@@ -56,34 +60,81 @@ func handleSettlement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if view.Status == "settled" {
+		writeError(w, http.StatusConflict, "合约已结算，不能重复对账")
+		return
+	}
+	if view.Status == "failed" {
+		writeError(w, http.StatusConflict, "合约已认输，不需要对账")
+		return
+	}
+
 	start, err := time.ParseInLocation("2006-01-02", view.StartDate, time.Local)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "合约起始日异常")
 		return
 	}
 	end := start.AddDate(0, 0, view.PeriodDays-1)
+	today := todayDate()
 	if view.Status == "abandoned" && view.AbandonedOn != "" {
 		if t, perr := time.ParseInLocation("2006-01-02", view.AbandonedOn, time.Local); perr == nil && t.Before(end) {
 			end = t
 		}
 		// 退出当天仍是最后一天，等这一天完整结束再允许最终对账。
-		if !todayDate().After(end) {
+		if !today.After(end) {
 			writeError(w, http.StatusBadRequest, "今天仍是合约最后一天，明天可提交最终对账")
 			return
 		}
 	}
+	if today.Before(start) {
+		writeError(w, http.StatusBadRequest, "合约还没开始，不能对账")
+		return
+	}
 
-	// 只统计合约周期内的支出
+	// 周期内（含结束日当天）提前提交账单只做预对账：不写结算、不改状态、不推送监督者。
+	// 结束日的次日才进入正式对账；和平退出同样等退出日完整结束后再正式对账。
+	provisional := view.Status == "active" && !today.After(end)
+	cutoff := end
+	if provisional {
+		cutoff = today
+	}
+
+	// 只统计截止日之前的支出：预对账算到今天，正式对账算到周期结束。
 	var total int64
 	for _, d := range req.DailyTotals {
 		day, perr := time.ParseInLocation("2006-01-02", d.Date, time.Local)
 		if perr != nil || d.Amount <= 0 {
 			continue
 		}
-		if day.Before(start) || day.After(end) {
+		if day.Before(start) || day.After(cutoff) {
 			continue
 		}
 		total += d.Amount
+	}
+
+	over := total - view.Unlocked
+	if over < 0 {
+		over = 0
+	}
+
+	if provisional {
+		writeJSON(w, http.StatusOK, settlementResult{
+			TotalSpent:     total,
+			Unlocked:       view.Unlocked,
+			Over:           over,
+			Earned:         view.Earned,
+			Possible:       view.Possible,
+			CompletionRate: view.CompletionRate,
+			FullDays:       view.FullDays,
+			Elapsed:        view.Elapsed,
+			Verdict:        "",
+			Threshold:      completionThreshold,
+			Provisional:    true,
+			FinalCeiling:   view.FinalCeiling,
+			Lost:           view.Lost,
+			Recoverable:    total <= view.FinalCeiling,
+		})
+		return
 	}
 
 	completion := view.CompletionRate
@@ -98,11 +149,6 @@ func handleSettlement(w http.ResponseWriter, r *http.Request) {
 		verdict = "overspend"
 	case lowCompletion:
 		verdict = "low_completion"
-	}
-
-	over := total - view.Unlocked
-	if over < 0 {
-		over = 0
 	}
 
 	var prevTotal int64
@@ -157,6 +203,10 @@ func handleSettlement(w http.ResponseWriter, r *http.Request) {
 		Elapsed:        view.Elapsed,
 		Verdict:        verdict,
 		Threshold:      completionThreshold,
+		Provisional:    false,
+		FinalCeiling:   view.FinalCeiling,
+		Lost:           view.Lost,
+		Recoverable:    !overspent,
 	})
 }
 
@@ -202,5 +252,8 @@ func handleGetSettlement(w http.ResponseWriter, r *http.Request) {
 	if s.Over < 0 {
 		s.Over = 0
 	}
+	s.FinalCeiling = s.Unlocked
+	s.Lost = view.Lost
+	s.Recoverable = s.Verdict == "pass"
 	writeJSON(w, http.StatusOK, s)
 }

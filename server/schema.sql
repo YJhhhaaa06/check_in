@@ -74,10 +74,15 @@ CREATE TABLE IF NOT EXISTS contracts (
   period_days    INT             NOT NULL COMMENT '周期天数 N',
   start_date     DATE            NOT NULL COMMENT '周期起始日',
   initial_quota  BIGINT          NOT NULL COMMENT '初始额度 I，单位分，开局预支',
-  status         VARCHAR(16)     NOT NULL DEFAULT 'active' COMMENT 'active/settled/abandoned/archived',
+  status         VARCHAR(16)     NOT NULL DEFAULT 'active' COMMENT 'active/settled/abandoned/failed/archived',
   strict             TINYINT(1)  NOT NULL DEFAULT 0 COMMENT '1=严格模式，规则变更会通知监督者',
   extended_due_date  DATE        NULL COMMENT '一次延期后的提交截止日',
   abandoned_on       DATE        NULL COMMENT '和平退出日；非空表示合约提前结束',
+  failed_on          DATE        NULL COMMENT '主动认输日；非空表示已认输',
+  failed_spent       BIGINT      NULL COMMENT '认输时的手记支出，单位分',
+  failed_unlocked    BIGINT      NULL COMMENT '认输时的已解锁额度，单位分',
+  failed_total_quota BIGINT      NULL COMMENT '认输时的合约总额度，单位分',
+  failed_ceiling     BIGINT      NULL COMMENT '认输时的最终可解锁上限，单位分',
   created_at     DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   KEY idx_user_status (user_id, status)
@@ -132,6 +137,18 @@ CREATE TABLE IF NOT EXISTS checkins (
   created_at   DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   UNIQUE KEY uk_contract_goal_date (contract_id, goal_key, checkin_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 手记：只记每日支出总额，仅所有者可见；只做反馈，不作为违约判据
+CREATE TABLE IF NOT EXISTS contract_ledger (
+  id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  contract_id BIGINT UNSIGNED NOT NULL,
+  entry_date  DATE            NOT NULL,
+  amount      BIGINT          NOT NULL COMMENT '当天手记支出，单位分',
+  created_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_contract_date (contract_id, entry_date)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- 结算

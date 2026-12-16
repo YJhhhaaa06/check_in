@@ -8,19 +8,24 @@ import (
 // ---------- 合约视图 ----------
 
 type contractRow struct {
-	ID              int64  `json:"id"`
-	Title           string `json:"title"`
-	PeriodDays      int    `json:"periodDays"`
-	StartDate       string `json:"startDate"`
-	InitialQuota    int64  `json:"initialQuota"` // 分
-	Status          string `json:"status"`
-	Strict          bool   `json:"strict"`
-	Deadline        string `json:"deadline"`
-	ExtensionUsed   bool   `json:"extensionUsed"`
-	AbandonedOn     string `json:"abandonedOn,omitempty"`
-	Settled         bool   `json:"settled,omitempty"`
-	Verdict         string `json:"verdict,omitempty"`
-	SubmissionState string `json:"submissionState"`
+	ID               int64  `json:"id"`
+	Title            string `json:"title"`
+	PeriodDays       int    `json:"periodDays"`
+	StartDate        string `json:"startDate"`
+	InitialQuota     int64  `json:"initialQuota"` // 分
+	Status           string `json:"status"`
+	Strict           bool   `json:"strict"`
+	Deadline         string `json:"deadline"`
+	ExtensionUsed    bool   `json:"extensionUsed"`
+	AbandonedOn      string `json:"abandonedOn,omitempty"`
+	FailedOn         string `json:"failedOn,omitempty"`
+	FailedSpent      int64  `json:"failedSpent,omitempty"`
+	FailedUnlocked   int64  `json:"failedUnlocked,omitempty"`
+	FailedTotalQuota int64  `json:"failedTotalQuota,omitempty"`
+	FailedCeiling    int64  `json:"failedCeiling,omitempty"`
+	Settled          bool   `json:"settled,omitempty"`
+	Verdict          string `json:"verdict,omitempty"`
+	SubmissionState  string `json:"submissionState"`
 }
 
 // goalView 是目标在「今天」和「明天」两个时点的状态。
@@ -53,6 +58,8 @@ type contractView struct {
 	FinishedDays   int         `json:"finishedDays"`
 	TodayEarned    int64       `json:"todayEarned"`
 	TodayPossible  int64       `json:"todayPossible"`
+	LedgerTotal    int64       `json:"ledgerTotal"`  // 手记支出合计，分；只对所有者展示
+	FinalCeiling   int64       `json:"finalCeiling"` // 最终可解锁上限 B − 断签损失
 	Goals          []goalView  `json:"goals"`
 	Calendar       []dayCell   `json:"calendar"`
 	Pledge         *pledgeView `json:"pledge,omitempty"`
@@ -129,16 +136,21 @@ func loadContractView(userID, contractID int64) (*contractView, error) {
 	var c contractRow
 	var start time.Time
 	var strict int
-	var extended, abandoned sql.NullTime
+	var extended, abandoned, failedOn sql.NullTime
 	var verdict sql.NullString
+	var failedSpent, failedUnlocked, failedTotalQuota, failedCeiling sql.NullInt64
 	err := db.QueryRow(
 		`SELECT c.id, c.title, c.period_days, c.start_date, c.initial_quota,
-		        c.status, c.strict, c.extended_due_date, c.abandoned_on, s.verdict
+		        c.status, c.strict, c.extended_due_date, c.abandoned_on,
+		        c.failed_on, c.failed_spent, c.failed_unlocked, c.failed_total_quota, c.failed_ceiling,
+		        s.verdict
 		   FROM contracts c
 		   LEFT JOIN settlements s ON s.contract_id = c.id
 		  WHERE c.id = ? AND c.user_id = ?`, contractID, userID,
 	).Scan(&c.ID, &c.Title, &c.PeriodDays, &start, &c.InitialQuota, &c.Status,
-		&strict, &extended, &abandoned, &verdict)
+		&strict, &extended, &abandoned,
+		&failedOn, &failedSpent, &failedUnlocked, &failedTotalQuota, &failedCeiling,
+		&verdict)
 	if err != nil {
 		return nil, err
 	}
@@ -147,6 +159,13 @@ func loadContractView(userID, contractID int64) (*contractView, error) {
 	c.ExtensionUsed = extended.Valid
 	c.Settled = verdict.Valid
 	c.Verdict = verdict.String
+	if failedOn.Valid {
+		c.FailedOn = failedOn.Time.Format("2006-01-02")
+		c.FailedSpent = failedSpent.Int64
+		c.FailedUnlocked = failedUnlocked.Int64
+		c.FailedTotalQuota = failedTotalQuota.Int64
+		c.FailedCeiling = failedCeiling.Int64
+	}
 
 	// 和平退出后，合约的有效周期截到退出日；未来天数不再计入额度与完成率。
 	endDate := start.AddDate(0, 0, c.PeriodDays-1)
@@ -175,6 +194,22 @@ func loadContractView(userID, contractID int64) (*contractView, error) {
 	today := todayDate()
 	st := computeStats(start, endDate, c.InitialQuota, goals, checkins, today)
 
+	ledger, err := ledgerTotal(contractID)
+	if err != nil {
+		return nil, err
+	}
+	// 最终可解锁上限 = 合约总额度 − 已经断签损失的部分。
+	// 中途用它判断「之后全勤还能不能追回」；期末它会自然等于已解锁。
+	ceiling := st.TotalQuota - st.Lost
+	unlocked := st.Unlocked
+	lost := st.Lost
+	if c.Status == "failed" && failedOn.Valid {
+		// 认输后财务口径冻结：打卡继续，但已解锁、断签损失与上限都不再变化。
+		unlocked = failedUnlocked.Int64
+		ceiling = failedCeiling.Int64
+		lost = st.TotalQuota - ceiling
+	}
+
 	// 目标列表跟着「参考日」走：未开始时看首日，结束后看末日，便于翻历史。
 	ref := today
 	if ref.Before(start) {
@@ -194,9 +229,9 @@ func loadContractView(userID, contractID int64) (*contractView, error) {
 		contractRow:    c,
 		TotalQuota:     st.TotalQuota,
 		DailyUnlock:    st.DailyUnlock,
-		Unlocked:       st.Unlocked,
+		Unlocked:       unlocked,
 		Cap:            st.TotalQuota,
-		Lost:           st.Lost,
+		Lost:           lost,
 		Earned:         st.EarnedSum,
 		Possible:       st.PossibleSum,
 		CompletionRate: st.CompletionRate,
@@ -205,6 +240,8 @@ func loadContractView(userID, contractID int64) (*contractView, error) {
 		FinishedDays:   st.FinishedDays,
 		TodayEarned:    st.TodayEarned,
 		TodayPossible:  st.TodayPossible,
+		LedgerTotal:    ledger,
+		FinalCeiling:   ceiling,
 		Pledge:         pledgeViewOf(pledge),
 		Goals:          list,
 		Calendar:       st.Calendar,
