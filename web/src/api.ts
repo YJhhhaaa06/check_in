@@ -42,6 +42,11 @@ export interface Contract {
   deadline: string
   extensionUsed: boolean
   abandonedOn?: string
+  failedOn?: string
+  failedSpent?: number
+  failedUnlocked?: number
+  failedTotalQuota?: number
+  failedCeiling?: number
   settled?: boolean
   verdict?: string
   submissionState: string
@@ -56,6 +61,8 @@ export interface Contract {
   finishedDays: number
   todayEarned: number
   todayPossible: number
+  ledgerTotal: number
+  finalCeiling: number
   goals: Goal[]
   calendar: DayCell[]
   pledge?: Pledge
@@ -345,6 +352,9 @@ export const api = {
       body: JSON.stringify({ reason: reason ?? '' }),
     }),
 
+  concedeContract: (id: number) =>
+    request<Contract>(`/api/contracts/${id}/concede`, { method: 'POST' }),
+
   useExtension: (id: number) =>
     request<Contract>(`/api/contracts/${id}/extension`, { method: 'POST' }),
 
@@ -356,6 +366,17 @@ export const api = {
 
   cancelCheckin: (id: number, key: string) =>
     request<Contract>(`/api/contracts/${id}/checkins/${key}`, { method: 'DELETE' }),
+
+  getLedger: (id: number) => request<Ledger>(`/api/contracts/${id}/ledger`),
+
+  putLedgerEntry: (id: number, date: string, amount: number) =>
+    request<Ledger>(`/api/contracts/${id}/ledger/${date}`, {
+      method: 'PUT',
+      body: JSON.stringify({ amount }),
+    }),
+
+  deleteLedgerEntry: (id: number, date: string) =>
+    request<Ledger>(`/api/contracts/${id}/ledger/${date}`, { method: 'DELETE' }),
 
   settle: (id: number, dailyTotals: { date: string; amount: number }[]) =>
     request<SettlementResult>(`/api/contracts/${id}/settlement`, {
@@ -393,6 +414,11 @@ export interface SharedView {
   strict: boolean
   deadline: string
   abandonedOn?: string
+  failedOn?: string
+  failedSpent?: number
+  failedUnlocked?: number
+  failedTotalQuota?: number
+  failedCeiling?: number
   submissionState: string
   verdict: string
   totalSpent: number
@@ -405,6 +431,16 @@ export interface SharedView {
 
 export type Verdict = 'pass' | 'overspend' | 'low_completion' | 'both'
 
+export interface LedgerEntry {
+  date: string
+  amount: number
+}
+
+export interface Ledger {
+  entries: LedgerEntry[]
+  total: number
+}
+
 export interface SettlementResult {
   totalSpent: number
   unlocked: number
@@ -414,6 +450,10 @@ export interface SettlementResult {
   completionRate: number
   fullDays: number
   elapsed: number
-  verdict: Verdict
+  verdict: Verdict | ''
   threshold: number
+  provisional: boolean
+  finalCeiling: number
+  lost: number
+  recoverable: boolean
 }

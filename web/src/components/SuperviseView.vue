@@ -34,6 +34,7 @@ const settled = computed(
     data.value?.submissionState === 'settled' ||
     data.value?.status === 'settled',
 )
+const conceded = computed(() => data.value?.status === 'failed')
 const verdictText = computed(() => {
   const v = data.value?.verdict
   if (!v) return ''
@@ -50,9 +51,10 @@ const verdictText = computed(() => {
       return v
   }
 })
-const failed = computed(() => settled.value && data.value?.verdict !== 'pass')
+const verdictFailed = computed(() => settled.value && data.value?.verdict !== 'pass')
 const stateClass = computed(() => {
   if (!data.value) return 'text-zinc-900'
+  if (conceded.value) return 'text-red-600'
   if (settled.value && data.value.verdict !== 'pass') return 'text-red-600'
   return stateTone(data.value.submissionState)
 })
@@ -61,6 +63,7 @@ function supervisorHint(state: string) {
   if (state === 'missing') return '已超过 7 天未提交对账'
   if (state === 'defaulted') return '已超过 14 天未提交，视为违约'
   if (state === 'abandoned') return '合约已和平退出，历史记录保留'
+  if (state === 'failed') return '合约已主动认输，打卡继续，但不再解锁额度'
   return ''
 }
 
@@ -109,19 +112,38 @@ function cellClass(d: DayCell) {
         <div class="rounded-2xl bg-white p-6 text-center">
           <p class="text-xs text-zinc-400">{{ settled ? '对账结果' : '当前状态' }}</p>
           <p class="mt-2 text-2xl font-semibold" :class="stateClass">
-            {{ settled ? verdictText : stateLabel(data.submissionState) }}
+            {{ conceded ? '已认输' : settled ? verdictText : stateLabel(data.submissionState) }}
           </p>
           <p
-            v-if="data.status === 'abandoned' && data.abandonedOn"
+            v-if="conceded && data.failedOn"
+            class="mt-2 text-xs text-zinc-400"
+          >
+            认输于 {{ data.failedOn }}
+          </p>
+          <p
+            v-else-if="data.status === 'abandoned' && data.abandonedOn"
             class="mt-2 text-xs text-zinc-400"
           >
             退出于 {{ data.abandonedOn }}
           </p>
-          <p v-else-if="data.deadline" class="mt-2 text-xs text-zinc-400">
+          <p v-else-if="data.deadline && !conceded" class="mt-2 text-xs text-zinc-400">
             提交截止 {{ data.deadline }}
           </p>
 
-          <p v-if="failed && data.over > 0" class="mt-3 text-sm text-zinc-500">
+          <p v-if="conceded" class="mt-3 text-sm text-zinc-500">
+            手记支出 ¥{{ yuan(data.failedSpent ?? 0) }} · 最终可解锁上限
+            ¥{{ yuan(data.failedCeiling ?? 0) }}
+          </p>
+          <p
+            v-if="conceded && (data.failedSpent ?? 0) > (data.failedCeiling ?? 0)"
+            class="mt-1 text-sm text-zinc-500"
+          >
+            超出上限
+            <span class="font-medium text-red-600">
+              ¥{{ yuan((data.failedSpent ?? 0) - (data.failedCeiling ?? 0)) }}
+            </span>
+          </p>
+          <p v-if="verdictFailed && data.over > 0" class="mt-3 text-sm text-zinc-500">
             超出可花额度 <span class="font-medium text-red-600">¥{{ yuan(data.over) }}</span>
           </p>
           <p

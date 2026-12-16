@@ -4,6 +4,7 @@ import { api, type BudgetInfo, type Contract, type DayCell, type Goal, type Sett
 import { yuan } from '../lib/money'
 import { stateHint, stateLabel, stateTone } from '../lib/state'
 import EditContractModal from './EditContractModal.vue'
+import LedgerCard from './LedgerCard.vue'
 import PledgeCard from './PledgeCard.vue'
 import SettlementPanel from './SettlementPanel.vue'
 import SharePanel from './SharePanel.vue'
@@ -24,18 +25,35 @@ const strictBusy = ref(false)
 const showAbandon = ref(false)
 const abandonReason = ref('')
 const abandoning = ref(false)
+const showConcede = ref(false)
+const conceding = ref(false)
 const shareUrl = ref('')
 const shareCopied = ref(false)
 
 const state = computed(() => props.contract.submissionState)
 const todayCell = computed(() => props.contract.calendar.find((d) => d.isToday))
 const isEditable = computed(() => props.contract.status === 'active')
+const isConceded = computed(() => props.contract.status === 'failed')
 
 function localDate() {
   const d = new Date()
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
+
+function contractPeriodEnd() {
+  const d = new Date(props.contract.startDate + 'T00:00:00')
+  d.setDate(d.getDate() + props.contract.periodDays - 1)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+const canCreateNew = computed(() => {
+  if (props.contract.status === 'active') return false
+  // 认输后周期仍然占满，结束后才能开新合约。
+  if (props.contract.status === 'failed') return localDate() > contractPeriodEnd()
+  return true
+})
 
 const hasStarted = computed(() => props.contract.startDate <= localDate())
 const isExitDay = computed(
@@ -47,13 +65,21 @@ const isExitDay = computed(
 )
 const isRunning = computed(
   () =>
-    (props.contract.status === 'active' || isExitDay.value) &&
+    (props.contract.status === 'active' ||
+      props.contract.status === 'failed' ||
+      isExitDay.value) &&
     !!todayCell.value &&
     !todayCell.value.isFuture,
 )
 const showStateBanner = computed(() =>
   ['due', 'overdue', 'missing', 'defaulted'].includes(state.value),
 )
+const stateHintText = computed(() => {
+  if (state.value === 'due' && localDate() === contractPeriodEnd()) {
+    return '合约今天结束；今天提交是预对账，明天可提交最终对账'
+  }
+  return stateHint(state.value)
+})
 const canExtend = computed(
   () => !props.contract.extensionUsed && (state.value === 'due' || state.value === 'overdue'),
 )
@@ -64,6 +90,15 @@ const finalSettleReady = computed(() => {
 const settlementLabel = computed(() => {
   if (props.contract.status === 'abandoned') {
     return finalSettleReady.value ? '最终对账' : '明天可提交最终对账'
+  }
+  if (props.contract.status === 'settled') {
+    return '查看对账结果'
+  }
+  if (props.contract.status === 'failed') {
+    return '已认输'
+  }
+  if (props.contract.status === 'active') {
+    return localDate() <= contractPeriodEnd() ? '预对账（不判定）' : '提交对账'
   }
   return showStateBanner.value ? '提交对账' : '月末对账'
 })
@@ -91,6 +126,7 @@ const pct = computed(() =>
 const activeGoals = computed(() => props.contract.goals.filter((g) => g.activeToday))
 const pendingGoals = computed(() => props.contract.goals.filter((g) => !!g.pendingFrom))
 const unchecked = computed(() => activeGoals.value.filter((g) => !g.checkedToday))
+const checkedCount = computed(() => activeGoals.value.filter((g) => g.checkedToday).length)
 const allChecked = computed(
   () => activeGoals.value.length > 0 && unchecked.value.length === 0,
 )
@@ -130,6 +166,11 @@ async function onSettled(_r: SettlementResult) {
 function onEdited(c: Contract) {
   // 规则编辑是连续动作，弹窗保持打开，只把最新合约回给父级
   emit('updated', c)
+}
+
+function onLedgerChanged(total: number) {
+  // 手记只改本地汇总；已解锁与上限由合约视图提供
+  emit('updated', { ...props.contract, ledgerTotal: total })
 }
 
 function cellClass(d: DayCell) {
@@ -222,6 +263,27 @@ async function confirmAbandon() {
     abandoning.value = false
   }
 }
+
+function askConcede() {
+  if (!isEditable.value) return
+  error.value = ''
+  showConcede.value = true
+}
+
+async function confirmConcede() {
+  if (conceding.value) return
+  error.value = ''
+  conceding.value = true
+  try {
+    const c = await api.concedeContract(props.contract.id)
+    showConcede.value = false
+    emit('updated', c)
+  } catch (e) {
+    error.value = (e as Error).message
+  } finally {
+    conceding.value = false
+  }
+}
 </script>
 
 <template>
@@ -271,6 +333,78 @@ async function confirmAbandon() {
       </div>
     </div>
 
+    <div
+      v-if="showConcede"
+      class="fixed inset-0 z-50 flex items-end justify-center bg-black/30 p-4 sm:items-center"
+    >
+      <div class="w-full max-w-md rounded-2xl bg-white p-5">
+        <h2 class="text-base font-semibold text-zinc-900">主动认输</h2>
+        <p class="mt-2 text-xs leading-relaxed text-zinc-500">
+          按你的手记，即使之后每天全勤也追不回。认输后财务口径冻结，不再解锁额度；
+          目标、承诺资料、监督者和延期都不能再改；打卡仍可继续到周期结束。
+          所有已分享的监督者会收到一条 critical 通知，附上最新版承诺图片（如果有）。
+          此操作不可撤销。
+        </p>
+        <div class="mt-3 space-y-1 rounded-xl bg-zinc-50 px-3 py-2 text-xs text-zinc-600">
+          <div class="flex justify-between">
+            <span>手记支出</span>
+            <span class="tabular-nums">¥{{ yuan(contract.ledgerTotal) }}</span>
+          </div>
+          <div class="flex justify-between">
+            <span>已解锁</span>
+            <span class="tabular-nums">¥{{ yuan(contract.unlocked) }}</span>
+          </div>
+          <div class="flex justify-between">
+            <span>最终可解锁上限</span>
+            <span class="tabular-nums">¥{{ yuan(contract.finalCeiling) }}</span>
+          </div>
+          <div class="flex justify-between">
+            <span>超出上限</span>
+            <span class="tabular-nums text-red-600">
+              ¥{{ yuan(Math.max(0, contract.ledgerTotal - contract.finalCeiling)) }}
+            </span>
+          </div>
+        </div>
+        <div v-if="contract.pledge" class="mt-3 rounded-xl border border-zinc-200 p-3">
+          <p class="text-xs font-medium text-zinc-500">将推送的承诺资料</p>
+          <p
+            v-if="contract.pledge.text"
+            class="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-zinc-600"
+          >
+            {{ contract.pledge.text }}
+          </p>
+          <img
+            v-if="contract.pledge.hasImage"
+            :src="api.pledgeImageUrl(contract.id)"
+            alt="承诺资料图片"
+            class="mt-2 max-h-48 w-full rounded-lg object-cover"
+          />
+        </div>
+        <p v-else class="mt-2 text-xs leading-relaxed text-zinc-400">
+          你还没有设置承诺资料，认输只会通知监督者，没有资料可推。
+        </p>
+        <p v-if="error" class="mt-2 text-xs text-red-600">{{ error }}</p>
+        <div class="mt-4 flex justify-end gap-3">
+          <button
+            type="button"
+            class="text-xs text-zinc-500 disabled:opacity-40"
+            :disabled="conceding"
+            @click="showConcede = false"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            class="rounded-full bg-red-600 px-4 py-1.5 text-xs font-medium text-white disabled:opacity-40"
+            :disabled="conceding"
+            @click="confirmConcede"
+          >
+            {{ conceding ? '认输中…' : '确认认输' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
     <div>
       <div class="flex items-start justify-between gap-3">
         <div class="min-w-0">
@@ -291,18 +425,59 @@ async function confirmAbandon() {
           编辑规则
         </button>
       </div>
-      <div class="mt-2 flex items-baseline gap-2">
-        <span class="text-5xl font-semibold tracking-tight tabular-nums">
-          ¥{{ yuan(contract.unlocked) }}
-        </span>
-        <span class="text-sm text-zinc-400">/ ¥{{ yuan(contract.cap) }}</span>
+      <template v-if="!isConceded">
+        <div class="mt-2 flex items-baseline gap-2">
+          <span class="text-5xl font-semibold tracking-tight tabular-nums">
+            ¥{{ yuan(contract.unlocked) }}
+          </span>
+          <span class="text-sm text-zinc-400">/ ¥{{ yuan(contract.cap) }}</span>
+        </div>
+        <div class="mt-4 h-2 w-full overflow-hidden rounded-full bg-zinc-200">
+          <div
+            class="h-full rounded-full bg-zinc-900 transition-all duration-500"
+            :style="{ width: pct + '%' }"
+          />
+        </div>
+      </template>
+    </div>
+
+    <div v-if="isConceded" class="rounded-2xl bg-white px-5 py-5">
+      <div class="flex items-baseline justify-between gap-3">
+        <p class="text-sm font-medium text-red-600">已认输</p>
+        <span class="text-xs text-zinc-400">{{ contract.failedOn }}</span>
       </div>
-      <div class="mt-4 h-2 w-full overflow-hidden rounded-full bg-zinc-200">
-        <div
-          class="h-full rounded-full bg-zinc-900 transition-all duration-500"
-          :style="{ width: pct + '%' }"
-        />
+      <p class="mt-2 text-xs leading-relaxed text-zinc-500">
+        你按手记主动认输了这份合约。财务口径已冻结，打卡继续到周期结束，但不再解锁额度。
+      </p>
+      <div class="mt-4 grid grid-cols-2 gap-3 text-center">
+        <div class="rounded-xl bg-zinc-50 px-3 py-3">
+          <div class="text-lg font-semibold tabular-nums">
+            ¥{{ yuan(contract.failedSpent ?? 0) }}
+          </div>
+          <div class="mt-1 text-[11px] text-zinc-500">认输时手记支出</div>
+        </div>
+        <div class="rounded-xl bg-zinc-50 px-3 py-3">
+          <div class="text-lg font-semibold tabular-nums">
+            ¥{{ yuan(contract.failedUnlocked ?? 0) }}
+          </div>
+          <div class="mt-1 text-[11px] text-zinc-500">认输时已解锁</div>
+        </div>
+        <div class="rounded-xl bg-zinc-50 px-3 py-3">
+          <div class="text-lg font-semibold tabular-nums">
+            ¥{{ yuan(contract.failedCeiling ?? 0) }}
+          </div>
+          <div class="mt-1 text-[11px] text-zinc-500">最终可解锁上限</div>
+        </div>
+        <div class="rounded-xl bg-red-50 px-3 py-3">
+          <div class="text-lg font-semibold tabular-nums text-red-600">
+            ¥{{ yuan(Math.max(0, (contract.failedSpent ?? 0) - (contract.failedCeiling ?? 0))) }}
+          </div>
+          <div class="mt-1 text-[11px] text-red-500">超出上限</div>
+        </div>
       </div>
+      <p class="mt-3 text-xs leading-relaxed text-zinc-400">
+        目标、承诺资料、监督者与延期已冻结；不再需要对账。周期结束后才能开新合约。
+      </p>
     </div>
 
     <div v-if="contract.status === 'abandoned'" class="rounded-xl bg-white px-4 py-3">
@@ -318,6 +493,12 @@ async function confirmAbandon() {
       <p v-else class="mt-1 text-xs text-zinc-400">最终对账 · 未提交</p>
     </div>
 
+    <LedgerCard
+      :contract="contract"
+      @changed="onLedgerChanged"
+      @concede="askConcede"
+    />
+
     <PledgeCard
       :contract-id="contract.id"
       :pledge="contract.pledge"
@@ -332,7 +513,7 @@ async function confirmAbandon() {
           截止 {{ contract.deadline }}<span v-if="contract.extensionUsed">（已延期）</span>
         </span>
       </div>
-      <p class="mt-1 text-xs leading-relaxed text-zinc-500">{{ stateHint(state) }}</p>
+      <p class="mt-1 text-xs leading-relaxed text-zinc-500">{{ stateHintText }}</p>
       <button
         v-if="canExtend"
         type="button"
@@ -347,8 +528,11 @@ async function confirmAbandon() {
     <div>
       <div class="mb-3 flex items-baseline justify-between">
         <h2 class="text-sm font-medium text-zinc-700">{{ isRunning ? '今天' : '目标' }}</h2>
-        <span v-if="isRunning" class="text-xs text-zinc-400">
+        <span v-if="isRunning && !isConceded" class="text-xs text-zinc-400">
           ¥{{ yuan(contract.todayEarned) }} / ¥{{ yuan(contract.todayPossible) }}
+        </span>
+        <span v-else-if="isRunning && isConceded" class="text-xs text-zinc-400">
+          已完成 {{ checkedCount }}/{{ activeGoals.length }}
         </span>
       </div>
       <div class="space-y-2">
@@ -373,7 +557,7 @@ async function confirmAbandon() {
           <span class="min-w-0 flex-1">
             <span class="block truncate text-sm text-zinc-800">{{ g.name }}</span>
             <span class="mt-0.5 block text-xs text-zinc-400">
-              每天 ¥{{ yuan(g.dailyQuota) }}
+              每天 ¥{{ yuan(g.dailyQuota) }}<template v-if="isConceded">（仅记录）</template>
               <template v-if="g.pastDays > 0">
                 · 已完成 {{ g.doneDays }}/{{ g.pastDays }} 天
               </template>
@@ -385,7 +569,7 @@ async function confirmAbandon() {
         </button>
       </div>
 
-      <div v-if="pendingGoals.length" class="mt-3 rounded-xl bg-white px-4 py-3">
+      <div v-if="pendingGoals.length && !isConceded" class="mt-3 rounded-xl bg-white px-4 py-3">
         <p class="text-xs font-medium text-zinc-500">明天起生效</p>
         <ul class="mt-2 space-y-1">
           <li
@@ -414,7 +598,9 @@ async function confirmAbandon() {
         {{
           submitting
             ? '打卡中…'
-            : `全部完成，解锁 ¥${yuan(contract.todayPossible - contract.todayEarned)}`
+            : isConceded
+              ? '全部完成（仅记录）'
+              : `全部完成，解锁 ¥${yuan(contract.todayPossible - contract.todayEarned)}`
         }}
       </button>
       <p v-else-if="isRunning && allChecked" class="mt-3 text-center text-xs text-zinc-400">
@@ -431,7 +617,7 @@ async function confirmAbandon() {
       </p>
     </div>
 
-    <div class="grid grid-cols-3 gap-3">
+    <div v-if="!isConceded" class="grid grid-cols-3 gap-3">
       <div class="rounded-xl bg-white px-3 py-3 text-center">
         <div class="text-xl font-semibold tabular-nums">
           {{ contract.completionRate }}<span class="text-sm text-zinc-400">%</span>
@@ -511,13 +697,17 @@ async function confirmAbandon() {
           {{ Number(d.date.slice(8, 10)) }}
         </div>
       </div>
-      <p class="mt-3 text-xs leading-relaxed text-zinc-400">
+      <p v-if="isConceded" class="mt-3 text-xs leading-relaxed text-zinc-400">
+        认输后打卡只记录完成情况，不再解锁额度；判负时的断签损失已冻结。
+      </p>
+      <p v-else class="mt-3 text-xs leading-relaxed text-zinc-400">
         每天最多解锁 ¥{{ yuan(dailyQuota) }}，缺哪个目标就少拿它那一份。
         到目前为止少解锁 ¥{{ yuan(contract.lost) }}。
       </p>
     </div>
 
     <button
+      v-if="contract.status !== 'failed'"
       class="w-full rounded-xl border border-zinc-300 bg-white py-3.5 text-sm font-medium text-zinc-700 disabled:opacity-40"
       :disabled="contract.status === 'abandoned' && !finalSettleReady"
       @click="showSettlement = true"
@@ -526,7 +716,7 @@ async function confirmAbandon() {
     </button>
 
     <button
-      v-if="contract.status !== 'active'"
+      v-if="canCreateNew"
       class="w-full rounded-xl bg-zinc-900 py-3.5 text-base font-medium text-white"
       @click="emit('createNew')"
     >
