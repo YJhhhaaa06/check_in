@@ -66,35 +66,40 @@ func handleCreateSupervisor(w http.ResponseWriter, r *http.Request) {
 }
 
 type sharedView struct {
-	Title           string      `json:"title"`
-	StartDate       string      `json:"startDate"`
-	PeriodDays      int         `json:"periodDays"`
-	CheckinDays     int         `json:"checkinDays"`
-	FullDays        int         `json:"fullDays"`
-	Elapsed         int         `json:"elapsed"`
-	Completion      int         `json:"completionRate"`
-	Unlocked        int64       `json:"unlocked"`   // 分
-	Cap             int64       `json:"cap"`        // 分
-	TotalQuota      int64       `json:"totalQuota"` // 分
-	Earned          int64       `json:"earned"`     // 分
-	Possible        int64       `json:"possible"`   // 分
-	TodayEarned     int64       `json:"todayEarned"`
-	TodayPossible   int64       `json:"todayPossible"`
-	Goals           []goalView  `json:"goals"`
-	Status          string      `json:"status"`
-	Verdict         string      `json:"verdict"`
-	TotalSpent      int64       `json:"totalSpent"` // 分
-	Over            int64       `json:"over"`       // 分
-	Threshold       int         `json:"threshold"`
-	Calendar        []dayCell   `json:"calendar"`
-	Strict          bool        `json:"strict"`
-	Deadline        string      `json:"deadline"`
-	AbandonedOn     string      `json:"abandonedOn,omitempty"`
-	SubmissionState string      `json:"submissionState"`
-	OwnerAccount    string      `json:"ownerAccount,omitempty"`
-	OwnerName       string      `json:"ownerName,omitempty"`
-	Pledge          *pledgeView `json:"pledge,omitempty"`
-	PledgeWithdrawn bool        `json:"pledgeWithdrawn,omitempty"`
+	Title            string      `json:"title"`
+	StartDate        string      `json:"startDate"`
+	PeriodDays       int         `json:"periodDays"`
+	CheckinDays      int         `json:"checkinDays"`
+	FullDays         int         `json:"fullDays"`
+	Elapsed          int         `json:"elapsed"`
+	Completion       int         `json:"completionRate"`
+	Unlocked         int64       `json:"unlocked"`   // 分
+	Cap              int64       `json:"cap"`        // 分
+	TotalQuota       int64       `json:"totalQuota"` // 分
+	Earned           int64       `json:"earned"`     // 分
+	Possible         int64       `json:"possible"`   // 分
+	TodayEarned      int64       `json:"todayEarned"`
+	TodayPossible    int64       `json:"todayPossible"`
+	Goals            []goalView  `json:"goals"`
+	Status           string      `json:"status"`
+	Verdict          string      `json:"verdict"`
+	TotalSpent       int64       `json:"totalSpent"` // 分
+	Over             int64       `json:"over"`       // 分
+	Threshold        int         `json:"threshold"`
+	Calendar         []dayCell   `json:"calendar"`
+	Strict           bool        `json:"strict"`
+	Deadline         string      `json:"deadline"`
+	AbandonedOn      string      `json:"abandonedOn,omitempty"`
+	FailedOn         string      `json:"failedOn,omitempty"`
+	FailedSpent      int64       `json:"failedSpent,omitempty"`
+	FailedUnlocked   int64       `json:"failedUnlocked,omitempty"`
+	FailedTotalQuota int64       `json:"failedTotalQuota,omitempty"`
+	FailedCeiling    int64       `json:"failedCeiling,omitempty"`
+	SubmissionState  string      `json:"submissionState"`
+	OwnerAccount     string      `json:"ownerAccount,omitempty"`
+	OwnerName        string      `json:"ownerName,omitempty"`
+	Pledge           *pledgeView `json:"pledge,omitempty"`
+	PledgeWithdrawn  bool        `json:"pledgeWithdrawn,omitempty"`
 }
 
 // buildSharedView 汇总一份只读合约视图，匿名链接与好友监督共用。
@@ -109,29 +114,34 @@ func buildSharedView(contractID int64) (*sharedView, error) {
 	}
 
 	out := &sharedView{
-		Title:           view.Title,
-		StartDate:       view.StartDate,
-		PeriodDays:      view.PeriodDays,
-		CheckinDays:     view.FullDays,
-		FullDays:        view.FullDays,
-		Elapsed:         view.Elapsed,
-		Completion:      view.CompletionRate,
-		Unlocked:        view.Unlocked,
-		Cap:             view.Cap,
-		TotalQuota:      view.TotalQuota,
-		Earned:          view.Earned,
-		Possible:        view.Possible,
-		TodayEarned:     view.TodayEarned,
-		TodayPossible:   view.TodayPossible,
-		Goals:           view.Goals,
-		Status:          view.Status,
-		Threshold:       completionThreshold,
-		Calendar:        view.Calendar,
-		Strict:          view.Strict,
-		Deadline:        view.Deadline,
-		AbandonedOn:     view.AbandonedOn,
-		SubmissionState: view.SubmissionState,
-		Pledge:          view.Pledge,
+		Title:            view.Title,
+		StartDate:        view.StartDate,
+		PeriodDays:       view.PeriodDays,
+		CheckinDays:      view.FullDays,
+		FullDays:         view.FullDays,
+		Elapsed:          view.Elapsed,
+		Completion:       view.CompletionRate,
+		Unlocked:         view.Unlocked,
+		Cap:              view.Cap,
+		TotalQuota:       view.TotalQuota,
+		Earned:           view.Earned,
+		Possible:         view.Possible,
+		TodayEarned:      view.TodayEarned,
+		TodayPossible:    view.TodayPossible,
+		Goals:            view.Goals,
+		Status:           view.Status,
+		Threshold:        completionThreshold,
+		Calendar:         view.Calendar,
+		Strict:           view.Strict,
+		Deadline:         view.Deadline,
+		AbandonedOn:      view.AbandonedOn,
+		FailedOn:         view.FailedOn,
+		FailedSpent:      view.FailedSpent,
+		FailedUnlocked:   view.FailedUnlocked,
+		FailedTotalQuota: view.FailedTotalQuota,
+		FailedCeiling:    view.FailedCeiling,
+		SubmissionState:  view.SubmissionState,
+		Pledge:           view.Pledge,
 	}
 
 	// 和平退出后监督者页不再展示当前承诺资料；已送达的消息保持快照，不追回。

@@ -31,7 +31,7 @@ func activeContractPeriod(userID, contractID int64) (time.Time, time.Time, int, 
 		if !abandoned.Valid || !today.Equal(abandoned.Time) {
 			return start, end, http.StatusConflict, "合约已结束，无法打卡", nil
 		}
-	} else if status != "active" {
+	} else if status != "active" && status != "failed" {
 		return start, end, http.StatusConflict, "合约已结束，无法打卡", nil
 	}
 	if today.Before(start) {

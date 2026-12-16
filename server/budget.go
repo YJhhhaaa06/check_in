@@ -56,12 +56,14 @@ func loadBudget(userID int64) (*budgetView, error) {
 // otherUsageInMonth 汇总用户其他合约在 [from, to] 内发出的额度。
 func otherUsageInMonth(userID, excludeID int64, from, to time.Time) (int64, error) {
 	rows, err := db.Query(
-		`SELECT id, start_date, period_days, initial_quota, status, abandoned_on
+		`SELECT id, start_date, period_days, initial_quota, status, abandoned_on, failed_on
 		   FROM contracts
 		  WHERE user_id = ? AND id <> ? AND status <> 'archived'
 		    AND start_date <= ?
 		    AND (CASE WHEN status = 'abandoned' AND abandoned_on IS NOT NULL
 		              THEN abandoned_on
+		              WHEN status = 'failed' AND failed_on IS NOT NULL
+		              THEN failed_on
 		              ELSE DATE_ADD(start_date, INTERVAL period_days - 1 DAY) END) >= ?`,
 		userID, excludeID, to.Format("2006-01-02"), from.Format("2006-01-02"),
 	)
@@ -77,12 +79,13 @@ func otherUsageInMonth(userID, excludeID int64, from, to time.Time) (int64, erro
 		initial   int64
 		status    string
 		abandoned sql.NullTime
+		failed    sql.NullTime
 	}
 	list := make([]item, 0, 4)
 	for rows.Next() {
 		var it item
 		if err := rows.Scan(
-			&it.id, &it.start, &it.days, &it.initial, &it.status, &it.abandoned,
+			&it.id, &it.start, &it.days, &it.initial, &it.status, &it.abandoned, &it.failed,
 		); err != nil {
 			return 0, err
 		}
@@ -101,6 +104,10 @@ func otherUsageInMonth(userID, excludeID int64, from, to time.Time) (int64, erro
 		end := it.start.AddDate(0, 0, it.days-1)
 		if it.status == "abandoned" && it.abandoned.Valid && it.abandoned.Time.Before(end) {
 			end = it.abandoned.Time
+		}
+		// 认输后不再解锁额度，月度占用只算到认输日；周期重叠仍按原周期占满。
+		if it.status == "failed" && it.failed.Valid && it.failed.Time.Before(end) {
+			end = it.failed.Time
 		}
 		total += contractUsageInMonth(it.initial, it.start, end, goals, from, to)
 	}
@@ -153,6 +160,8 @@ func peakMonthlyUsage(userID int64) (int64, string, error) {
 		`SELECT MIN(start_date),
 		        MAX(CASE WHEN status = 'abandoned' AND abandoned_on IS NOT NULL
 		                 THEN abandoned_on
+		                 WHEN status = 'failed' AND failed_on IS NOT NULL
+		                 THEN failed_on
 		                 ELSE DATE_ADD(start_date, INTERVAL period_days - 1 DAY) END)
 		   FROM contracts WHERE user_id = ? AND status <> 'archived'`, userID,
 	).Scan(&minStart, &maxEnd); err != nil {

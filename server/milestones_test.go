@@ -28,6 +28,7 @@ func TestSubmissionState(t *testing.T) {
 		{"已延期", "active", end.AddDate(0, 0, 7), end.AddDate(0, 0, 3), "due"},
 		{"已结算", "settled", end, end.AddDate(0, 0, 20), "settled"},
 		{"已放弃", "abandoned", end, end, "abandoned"},
+		{"已认输", "failed", end, end.AddDate(0, 0, 20), "failed"},
 	}
 	for _, c := range cases {
 		if got := submissionState(c.status, end, c.due, c.today); got != c.want {

@@ -17,6 +17,8 @@ func submissionState(status string, endDate, dueDate, today time.Time) string {
 		return "settled"
 	case "abandoned":
 		return "abandoned"
+	case "failed":
+		return "failed"
 	}
 	if today.Before(endDate) {
 		return "active"
