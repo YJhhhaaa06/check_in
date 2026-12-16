@@ -61,7 +61,9 @@ onMounted(async () => {
         </div>
         <p class="mt-3 text-xs text-zinc-400">
           {{ item.startDate }} 起，共 {{ item.periodDays }} 天
-          <span v-if="item.submissionState !== 'active'"> · 截止 {{ item.deadline }}</span>
+          <span v-if="item.submissionState !== 'active' && item.submissionState !== 'failed'">
+            · 截止 {{ item.deadline }}
+          </span>
         </p>
       </button>
     </div>
