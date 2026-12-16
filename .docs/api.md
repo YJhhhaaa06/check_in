@@ -39,10 +39,14 @@
 | DELETE | `/api/contracts/{id}/goals/{key}` | 删目标，明日起生效 |
 | POST | `/api/contracts/{id}/checkins` | 批量勾选今天的目标 |
 | DELETE | `/api/contracts/{id}/checkins/{key}` | 撤销今天某个目标的打卡 |
+| GET | `/api/contracts/{id}/ledger` | 手记列表与合计，仅所有者 |
+| PUT | `/api/contracts/{id}/ledger/{date}` | 覆盖某天手记总额，仅进行中 |
+| DELETE | `/api/contracts/{id}/ledger/{date}` | 删除某天手记，仅进行中 |
 | POST | `/api/contracts/{id}/strict` | 开启严格模式；不能直接关闭，关闭只能走和平退出 |
 | POST | `/api/contracts/{id}/abandon` | 和平退出：今天仍是最后一天，明天起终止；通知监督者，不推送承诺资料 |
+| POST | `/api/contracts/{id}/concede` | 主动认输；只在手记支出 > 最终可解锁上限时可用 |
 | POST | `/api/contracts/{id}/extension` | 使用一次延期，截止日 = 当天 + 7 |
-| POST | `/api/contracts/{id}/settlement` | 提交日总额并结算；和平退出只算到退出日，退出次日才可提交最终对账 |
+| POST | `/api/contracts/{id}/settlement` | 提交日总额：周期内（含结束日）为预对账，结束日次日起正式对账；和平退出只算到退出日 |
 | GET | `/api/contracts/{id}/settlement` | 读取最近结算 |
 | POST | `/api/contracts/{id}/supervisor` | 生成或复用免登录监督链接 |
 | GET | `/api/contracts/{id}/shares` | 好友及分享状态，仅所有者 |
@@ -62,6 +66,8 @@
 - `POST /api/contracts/{id}/checkins`：`{goalKeys: ["..."]}`；只能打卡今天，日期由服务端取
 - `POST /api/contracts/{id}/abandon`：`{reason}`；原因可空（默认「因为各种原因，我不玩了」），不超过 200 字
 - `POST /api/contracts/{id}/settlement`：`{dailyTotals: [{date, amount}]}`；只统计周期内的正数金额
+- `PUT /api/contracts/{id}/ledger/{date}`：`{amount}`；金额为分，必须大于 0
+- `POST /api/contracts/{id}/concede`：无请求体
 - `PUT /api/budget`：`{monthlyBudget}`；不能低于已承诺月份的占用
 
 ## 消息
@@ -74,13 +80,43 @@
 `days` 形如 `{day, summary, items}`：`summary` 只统计当天的规则改动，`items` 是逐条消息
 `{id, type, severity, body, contractId, createdAt, read}`。
 
-- `severity` 三档：`critical`（未提交违约、对账非通过、移出监督者、严格模式下修改承诺资料、和平退出、被移出监督者本人的通知）、`warn`（D+3 逾期、D+7 未提交）、`info`（其余）。
-- 和平退出发 `contract_abandoned`，不带承诺资料；旧的 `contract_strict_exit` 不再产生，只保留历史消息。
+- `severity` 三档：`critical`（未提交违约、对账非通过、移出监督者、严格模式下修改承诺资料、和平退出、主动认输、被移出监督者本人的通知）、`warn`（D+3 逾期、D+7 未提交）、`info`（其余）。
+- 和平退出发 `contract_abandoned`，不带承诺资料；主动认输发 `contract_failed`，带最新版承诺图片；旧的 `contract_strict_exit` 不再产生，只保留历史消息。
 - 打开会话即把该会话的普通消息标为已读；`critical` 只能通过 `POST /api/notifications/{id}/read` 逐条确认。
 - 严格模式下移除监督者会发两条消息：剩余监督者收到「把 X 移出监督者」，被移除者本人收到 `contract_supervisor_removed`；两条都附当时的承诺图片。被移除者已失去合约访问权，消息里的合约入口不可点，但图片仍可按通知 ID 查看。
 - 会话长度取决于有往来的对象数，与事件条数无关：被监督者怎么改规则，会话列表都只有一行。规则改动在会话内仍逐条展示，同一天的那几条前面加一行「改了 N 处」的汇总。
 - 徽标用 `unreadThreads`（未读会话数），不是未读消息数。
 - 会话详情只取最近 100 条，暂无分页。
+
+## 预对账
+
+`POST /api/contracts/{id}/settlement` 在合约进行中（含结束日当天）只做预对账：
+
+- 返回 `provisional: true`，`verdict` 为空；额外返回 `finalCeiling`（最终可解锁上限）、`lost`（断签损失）、`recoverable`（按当前支出，之后全勤是否还能追回）。
+- 只统计截止到今天的支出；不写 `settlements`、不改状态、不推送监督者。
+- 结束日的次日起才是正式对账；正式对账仍按 `totalSpent > unlocked` 和完成率判定。
+- 未开始、已结算、已认输的合约拒绝；已结算合约不再允许重复对账。
+
+## 手记
+
+手记是「不上传账单也能看余额」的反馈层，存在服务端，只有所有者能读；监督者视图不返回手记，也不返回明细。
+
+- `GET /api/contracts/{id}/ledger` → `{entries:[{date, amount}], total}`；只允许所有者。
+- `PUT /api/contracts/{id}/ledger/{date}` `{amount}`：按日覆盖；金额为分且 > 0；日期必须在合约周期内且不晚于今天；只有 `active` 且周期内可写。
+- `DELETE /api/contracts/{id}/ledger/{date}`：删除某天。
+- 合约视图增加 `ledgerTotal` 与 `finalCeiling`（= `totalQuota − lost`）。
+- 手记不参与违约判定；判负时服务端把手记总额、已解锁、总额度、上限写成不可变快照，之后手记只读。
+
+## 主动认输
+
+`POST /api/contracts/{id}/concede`，无请求体。
+
+- 条件：所有者、`active`、今天在周期内、手记合计 > `finalCeiling`。
+- 成功后合约进入 `failed`，写入 `failedOn`、`failedSpent`、`failedUnlocked`、`failedTotalQuota`、`failedCeiling`；不可撤销。
+- 之后：财务口径冻结（`unlocked/lost/finalCeiling` 不再变化），打卡仍可进行到周期结束；目标、承诺资料、监督者、延期、严格模式都不能再改；不能对账、不能和平退出。
+- 所有当前监督者收到 `contract_failed` critical 通知，附最新版承诺图片；文案写明「按手记主动认输，不是账单对账结果」。
+- 监督者视图返回 `failedOn/failedSpent/failedUnlocked/failedTotalQuota/failedCeiling`，不返回日常手记；承诺资料继续展示（与和平退出相反）。
+- 月度预算占用截到认输日；周期重叠仍按原周期占满。
 
 ## 和平退出
 
