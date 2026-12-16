@@ -48,7 +48,7 @@
 | POST | `/api/contracts/{id}/extension` | 使用一次延期，截止日 = 当天 + 7 |
 | POST | `/api/contracts/{id}/settlement` | 提交日总额：周期内（含结束日）为预对账，结束日次日起正式对账；和平退出只算到退出日 |
 | GET | `/api/contracts/{id}/settlement` | 读取最近结算 |
-| POST | `/api/contracts/{id}/supervisor` | 生成或复用免登录监督链接 |
+| POST | `/api/contracts/{id}/supervisor` | 生成或复用免登录监督链接；仅进行中 |
 | GET | `/api/contracts/{id}/shares` | 好友及分享状态，仅所有者 |
 | POST | `/api/contracts/{id}/shares` | 分享给某个好友 |
 | DELETE | `/api/contracts/{id}/shares/{userId}` | 撤销分享 |

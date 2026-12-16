@@ -108,7 +108,7 @@
 - 写入只允许 `active` 且日期在 `[start, min(today, end)]`；判负 / 结算 / 和平退出后只读。
 - 认输只允许 `active`、周期内、手记合计 > `C`；成功后 `status='failed'`，写入 `failed_on/failed_spent/failed_unlocked/failed_total_quota/failed_ceiling`。
 - 认输后财务口径冻结：视图返回 `unlocked=快照`、`lost=totalQuota−failedCeiling`、`finalCeiling=failedCeiling`；打卡继续只更新日历与目标完成数。
-- 认输后规则冻结（`loadEditableContract` 只认 `active`），对账拒绝；周期重叠仍按原周期，月度预算占用截到 `failed_on`。
+- 认输后规则冻结（`loadEditableContract` 只认 `active`），对账拒绝；免登录监督链接也只能在 `active` 时新建，已有 token 继续有效；周期重叠仍按原周期，月度预算占用截到 `failed_on`。
 - 通知类型 `contract_failed`（critical），附最新版承诺图片；监督者视图带快照字段，不带手记。
 
 ## 八、代码组织
