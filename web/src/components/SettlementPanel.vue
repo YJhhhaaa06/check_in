@@ -295,7 +295,7 @@ async function copyCard() {
               按当前账单，即使之后每天全勤也追不回。你可以等合约结束后正式对账，也可以在合约页主动认输。
             </template>
             <template v-else-if="result.over > 0">
-              之后全勤最多还能补回 ¥{{ yuan(result.finalCeiling - result.totalSpent) }}。
+              之后全勤最多还能花 ¥{{ yuan(result.finalCeiling - result.totalSpent) }}。
             </template>
             <template v-else>
               按当前支出，之后全勤还能花 ¥{{ yuan(result.finalCeiling - result.totalSpent) }}。

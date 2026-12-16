@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, type Contract, type Ledger } from '../api'
 import { yuan } from '../lib/money'
 
@@ -11,16 +11,18 @@ const loading = ref(true)
 const saving = ref(false)
 const error = ref('')
 const showForm = ref(false)
+const formMode = ref<'add' | 'edit'>('add')
 const formDate = ref('')
 const formAmount = ref('')
+const clock = ref(new Date())
+let clockTimer: number | undefined
 
-function localDate() {
-  const d = new Date()
+function formatDate(d: Date) {
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
-const today = localDate()
+const today = computed(() => formatDate(clock.value))
 const entries = computed(() => ledger.value?.entries ?? [])
 const total = computed(() => ledger.value?.total ?? props.contract.ledgerTotal)
 const balance = computed(() => props.contract.unlocked - total.value)
@@ -28,19 +30,19 @@ const ceiling = computed(() => props.contract.finalCeiling)
 const distance = computed(() => ceiling.value - total.value)
 const unrecoverable = computed(() => total.value > ceiling.value)
 const overdraft = computed(() => total.value > props.contract.unlocked)
-const started = computed(() => props.contract.startDate <= today)
+const started = computed(() => props.contract.startDate <= today.value)
 const periodEnd = computed(() => {
   const d = new Date(props.contract.startDate + 'T00:00:00')
   d.setDate(d.getDate() + props.contract.periodDays - 1)
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+  return formatDate(d)
 })
-const withinPeriod = computed(() => today <= periodEnd.value)
+const withinPeriod = computed(() => today.value <= periodEnd.value)
 const editable = computed(
   () => props.contract.status === 'active' && started.value && withinPeriod.value,
 )
 const canConcede = computed(() => editable.value && unrecoverable.value)
 const visible = computed(() => editable.value || total.value > 0)
+const formExisting = computed(() => entries.value.find((e) => e.date === formDate.value))
 
 async function loadLedger() {
   const contractId = props.contract.id
@@ -64,25 +66,43 @@ async function loadLedger() {
 
 onMounted(() => {
   void loadLedger()
+  // 跨零点后自动刷新「今天」，避免表单上限与可编辑状态停在昨天。
+  clockTimer = window.setInterval(() => {
+    clock.value = new Date()
+  }, 60_000)
 })
 
-// 切换历史合约时组件会被复用，必须按新的合约重新取手记。
+onBeforeUnmount(() => {
+  if (clockTimer !== undefined) window.clearInterval(clockTimer)
+})
+
+// 切换历史合约时组件会被复用，必须按新的合约重新取手记并清掉旧表单。
 watch(
   () => props.contract.id,
   () => {
+    showForm.value = false
+    formMode.value = 'add'
+    formDate.value = ''
+    formAmount.value = ''
+    error.value = ''
     void loadLedger()
   },
 )
 
-function openForm(date = today, amount = 0) {
+function openAdd() {
   error.value = ''
-  formDate.value = date
-  formAmount.value = amount > 0 ? (amount / 100).toFixed(2) : ''
+  formMode.value = 'add'
+  formDate.value = today.value
+  formAmount.value = ''
   showForm.value = true
-  const existing = entries.value.find((e) => e.date === date)
-  if (amount === 0 && existing) {
-    formAmount.value = (existing.amount / 100).toFixed(2)
-  }
+}
+
+function openEdit(date: string, amount: number) {
+  error.value = ''
+  formMode.value = 'edit'
+  formDate.value = date
+  formAmount.value = (amount / 100).toFixed(2)
+  showForm.value = true
 }
 
 async function save() {
@@ -97,10 +117,16 @@ async function save() {
     return
   }
   const contractId = props.contract.id
+  const cents = Math.round(value * 100)
+  // 「记一笔」累加到当天；从列表点进来的「修改」才覆盖当天总额。
+  const amount =
+    formMode.value === 'add'
+      ? (entries.value.find((e) => e.date === formDate.value)?.amount ?? 0) + cents
+      : cents
   error.value = ''
   saving.value = true
   try {
-    const data = await api.putLedgerEntry(contractId, formDate.value, Math.round(value * 100))
+    const data = await api.putLedgerEntry(contractId, formDate.value, amount)
     if (props.contract.id !== contractId) return
     ledger.value = data
     emit('changed', data.total)
@@ -141,7 +167,7 @@ async function remove(date: string) {
         v-if="editable"
         type="button"
         class="shrink-0 rounded-full bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white"
-        @click="openForm()"
+        @click="openAdd"
       >
         记一笔
       </button>
@@ -178,7 +204,7 @@ async function remove(date: string) {
       </template>
       <template v-else-if="overdraft">
         <span class="font-medium text-amber-600">当前透支 ¥{{ yuan(-balance) }}。</span>
-        最终可解锁上限 ¥{{ yuan(ceiling) }}，之后全勤还能补回 ¥{{ yuan(distance) }}。
+        最终可解锁上限 ¥{{ yuan(ceiling) }}，之后全勤还能花 ¥{{ yuan(distance) }}。
       </template>
       <template v-else>
         最终可解锁上限 ¥{{ yuan(ceiling) }}；按当前支出，之后全勤还能花
@@ -198,7 +224,10 @@ async function remove(date: string) {
     <p v-if="error" class="mt-2 text-xs text-red-600">{{ error }}</p>
 
     <div v-if="showForm" class="mt-3 rounded-xl border border-zinc-200 p-3">
-      <div class="flex gap-2">
+      <p class="text-xs font-medium text-zinc-600">
+        {{ formMode === 'add' ? (formExisting ? '再记一笔' : '记一笔') : '修改当天总额' }}
+      </p>
+      <div class="mt-2 flex gap-2">
         <input
           v-model="formDate"
           type="date"
@@ -216,7 +245,13 @@ async function remove(date: string) {
         />
       </div>
       <p class="mt-1 text-[11px] leading-relaxed text-zinc-400">
-        只记会被计入对账的日常支出；房租、医疗、帮朋友垫付不用记。
+        <template v-if="formMode === 'edit'">
+          保存会覆盖当天总额；要删除请用列表里的「删除」。
+        </template>
+        <template v-else>
+          同一天再记一笔会累加<template v-if="formExisting">（当天已有
+            ¥{{ yuan(formExisting.amount) }}）</template>；房租、医疗、帮朋友垫付不用记。
+        </template>
       </p>
       <div class="mt-2 flex justify-end gap-2">
         <button
@@ -245,7 +280,11 @@ async function remove(date: string) {
         :key="e.date"
         class="flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-xs hover:bg-zinc-50"
       >
-        <button type="button" class="min-w-0 flex-1 text-left text-zinc-600" @click="openForm(e.date, e.amount)">
+        <button
+          type="button"
+          class="min-w-0 flex-1 text-left text-zinc-600"
+          @click="openEdit(e.date, e.amount)"
+        >
           {{ e.date }}
         </button>
         <span class="shrink-0 tabular-nums text-zinc-500">¥{{ yuan(e.amount) }}</span>

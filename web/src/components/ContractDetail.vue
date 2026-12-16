@@ -612,6 +612,9 @@ async function confirmConcede() {
       >
         合约已结算。
       </p>
+      <p v-else-if="isConceded" class="mt-3 text-center text-xs text-zinc-400">
+        {{ isRunning ? '已认输，打卡继续到周期结束。' : '已认输，周期已结束；打卡记录保留。' }}
+      </p>
       <p v-else-if="!isRunning" class="mt-3 text-center text-xs text-zinc-400">
         今天不在合约周期内。
       </p>

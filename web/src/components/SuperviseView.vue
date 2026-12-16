@@ -110,7 +110,9 @@ function cellClass(d: DayCell) {
         </header>
 
         <div class="rounded-2xl bg-white p-6 text-center">
-          <p class="text-xs text-zinc-400">{{ settled ? '对账结果' : '当前状态' }}</p>
+          <p class="text-xs text-zinc-400">
+            {{ conceded ? '合约结果' : settled ? '对账结果' : '当前状态' }}
+          </p>
           <p class="mt-2 text-2xl font-semibold" :class="stateClass">
             {{ conceded ? '已认输' : settled ? verdictText : stateLabel(data.submissionState) }}
           </p>
