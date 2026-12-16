@@ -7,7 +7,12 @@ import (
 	"strconv"
 )
 
-// handleConcede 主动认输：手记已经透支时，用户自愿提前兑现结果。
+// canConcede 只有在手记已经无法追回时才允许认输。
+func canConcede(total, finalCeiling int64) bool {
+	return total > 0 && total > finalCeiling
+}
+
+// handleConcede 主动认输：手记显示之后全勤也追不回时，用户自愿提前兑现结果。
 // 认输不是系统判决，也不要求上传账单；它把当时的财务口径冻结成快照，
 // 之后继续打卡只记习惯，不再解锁额度，也不再对账。
 func handleConcede(w http.ResponseWriter, r *http.Request) {
@@ -56,7 +61,7 @@ func handleConcede(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 只有在「之后全勤也追不回」时才允许认输；透支但还能补回时只做警告。
-	if total <= view.FinalCeiling {
+	if !canConcede(total, view.FinalCeiling) {
 		writeError(w, http.StatusBadRequest, "手记支出还没有超过最终可解锁上限，之后全勤还能追回，先不用认输")
 		return
 	}
@@ -78,7 +83,7 @@ func handleConcede(w http.ResponseWriter, r *http.Request) {
 	}
 
 	detail := fmt.Sprintf(
-		"主动认输：手记支出 ¥%s，已解锁 ¥%s，最终可解锁上限 ¥%s",
+		"主动认输（按手记，不是对账结果）：手记支出 ¥%s，已解锁 ¥%s，最终可解锁上限 ¥%s",
 		moneyText(total), moneyText(view.Unlocked), moneyText(view.FinalCeiling),
 	)
 	insertContractEvent(id, "failed", "failed", detail)
@@ -86,7 +91,7 @@ func handleConcede(w http.ResponseWriter, r *http.Request) {
 	pledgeVersion := latestPledgeImageVersion(id)
 	body := fmt.Sprintf(
 		"%s 主动认输了合约「%s」：按手记支出 ¥%s，已超过最终可解锁上限 ¥%s（总额度 ¥%s，断签损失 ¥%s），"+
-			"即使之后每天全勤也追不回。合约仍会继续打卡到 %s，但不再解锁额度。",
+			"即使之后每天全勤也追不回。这是按手记主动认输，不是账单对账结果。合约仍会继续打卡到 %s，但不再解锁额度。",
 		actorText(currentAuth(r).Account), cur.Title, moneyText(total),
 		moneyText(view.FinalCeiling), moneyText(view.TotalQuota), moneyText(view.Lost),
 		cur.end().Format("2006-01-02"),

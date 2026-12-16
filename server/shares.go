@@ -30,19 +30,24 @@ type supervisedItem struct {
 
 // ---------- 免登录监督链接 ----------
 
-// handleCreateSupervisor 生成或复用一条只读分享链接。
+// handleCreateSupervisor 生成或复用一条只读分享链接；只在合约进行中可用。
 func handleCreateSupervisor(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "合约 ID 无效")
 		return
 	}
-	if _, err := loadContractView(currentUser(r), id); err != nil {
-		if err == sql.ErrNoRows {
-			writeError(w, http.StatusNotFound, "合约不存在")
-			return
-		}
+	cur, err := loadContractRule(currentUser(r), id)
+	if err == sql.ErrNoRows {
+		writeError(w, http.StatusNotFound, "合约不存在")
+		return
+	}
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "读取合约失败")
+		return
+	}
+	if cur.Status != "active" {
+		writeError(w, http.StatusConflict, "合约已结束，不能新增监督链接")
 		return
 	}
 

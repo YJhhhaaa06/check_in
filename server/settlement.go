@@ -30,6 +30,12 @@ type settlementResult struct {
 	Recoverable    bool   `json:"recoverable"`  // 按当前支出，之后全勤是否还能追回
 }
 
+// shouldPreviewSettlement 判断进行中的提交是否只是预对账：
+// 周期内（含结束日当天）是预对账；结束日次日起才是正式对账。
+func shouldPreviewSettlement(status string, today, end time.Time) bool {
+	return status == "active" && !today.After(end)
+}
+
 // handleSettlement 接收客户端聚合后的日总额，做合约级对账。
 // 明细不出浏览器：这里只拿到「每天花了多少」。
 func handleSettlement(w http.ResponseWriter, r *http.Request) {
@@ -60,12 +66,17 @@ func handleSettlement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if view.Status == "settled" {
+	switch view.Status {
+	case "settled":
 		writeError(w, http.StatusConflict, "合约已结算，不能重复对账")
 		return
-	}
-	if view.Status == "failed" {
+	case "failed":
 		writeError(w, http.StatusConflict, "合约已认输，不需要对账")
+		return
+	case "active", "abandoned":
+		// 只有进行中与和平退出可以走对账（预对账或最终对账）。
+	default:
+		writeError(w, http.StatusConflict, "合约已归档，不能对账")
 		return
 	}
 
@@ -93,7 +104,7 @@ func handleSettlement(w http.ResponseWriter, r *http.Request) {
 
 	// 周期内（含结束日当天）提前提交账单只做预对账：不写结算、不改状态、不推送监督者。
 	// 结束日的次日才进入正式对账；和平退出同样等退出日完整结束后再正式对账。
-	provisional := view.Status == "active" && !today.After(end)
+	provisional := shouldPreviewSettlement(view.Status, today, end)
 	cutoff := end
 	if provisional {
 		cutoff = today
@@ -254,6 +265,6 @@ func handleGetSettlement(w http.ResponseWriter, r *http.Request) {
 	}
 	s.FinalCeiling = s.Unlocked
 	s.Lost = view.Lost
-	s.Recoverable = s.Verdict == "pass"
+	s.Recoverable = s.Over == 0
 	writeJSON(w, http.StatusOK, s)
 }
