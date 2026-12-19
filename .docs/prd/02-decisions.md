@@ -357,4 +357,4 @@
   - 仅 `failed` 且 `abandoned_on` 为空、今天在周期内时可调用 `POST /api/contracts/{id}/abandon`；只写 `abandoned_on = 今天`，状态保持 `failed`，记录 `exited` 事件。
   - 退出当天仍可打卡 / 撤销，次日起拒绝打卡；周期重叠按 `abandoned_on` 释放，次日可开新合约。
   - 财务口径保持认输快照，承诺资料不收回，监督者不收到新通知，仍然拒绝对账；月度预算占用仍只算到 `failed_on`。
-  - 监督者视图保持「已认输」与承诺资料展示，不因提前退出改成 `abandoned`。
+  - 监督者视图保持「已认输」与承诺资料展示，不因提前退出改成 `abandoned`；视图可带 `abandonedOn` 展示提前退出日。

@@ -27,7 +27,7 @@ export function stateHint(state: string): string {
     case 'abandoned':
       return '合约已和平退出，历史记录保留'
     case 'failed':
-      return '合约已按手记主动认输，打卡继续，但不再解锁额度'
+      return '合约已按手记主动认输，不再解锁额度'
     default:
       return ''
   }

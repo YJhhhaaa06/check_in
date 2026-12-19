@@ -116,7 +116,7 @@
 - 之后：财务口径冻结（`unlocked/lost/finalCeiling` 不再变化），打卡仍可进行到周期结束；目标、承诺资料、监督者、延期、严格模式都不能再改；不能对账。
 - 认输后仍可和平退出（提前退出）：`POST /api/contracts/{id}/abandon` 只写 `abandonedOn`，状态保持 `failed`；退出当天仍可打卡，次日起停止打卡并释放周期重叠，次日可开新合约；不通知监督者、不收回承诺资料、不恢复对账，月度预算占用仍截到认输日。
 - 所有当前监督者收到 `contract_failed` critical 通知，附最新版承诺图片；文案写明「按手记主动认输，不是账单对账结果」。
-- 监督者视图返回 `failedOn/failedSpent/failedUnlocked/failedTotalQuota/failedCeiling`，不返回日常手记；承诺资料继续展示（与和平退出相反）。
+- 监督者视图返回 `failedOn/failedSpent/failedUnlocked/failedTotalQuota/failedCeiling`，不返回日常手记；若已提前退出还带 `abandonedOn`；承诺资料继续展示（与和平退出相反）。
 - 月度预算占用截到认输日；未提前退出时周期重叠仍按原周期占满，提前退出后按 `abandonedOn` 释放。
 - 所有者合约视图始终返回 `supervisors: [{id, account, name}]`，按分享先后排序；`active` 时可用 `/shares` 增删监督者，结束后只读展示。
 

@@ -13,8 +13,11 @@ const rows = ref<ContractShare[]>([])
 const loading = ref(true)
 const error = ref('')
 const busyId = ref<number | null>(null)
+let loadSeq = 0
 
 async function load() {
+  const seq = ++loadSeq
+  const contractId = props.contractId
   error.value = ''
   if (!props.editable) {
     rows.value = []
@@ -22,35 +25,48 @@ async function load() {
     return
   }
   loading.value = true
+  rows.value = []
   try {
-    rows.value = await api.listContractShares(props.contractId)
+    const data = await api.listContractShares(contractId)
+    if (seq !== loadSeq || props.contractId !== contractId) return
+    rows.value = data
   } catch (e) {
+    if (seq !== loadSeq || props.contractId !== contractId) return
+    rows.value = []
     error.value = (e as Error).message
   } finally {
-    loading.value = false
+    if (seq === loadSeq && props.contractId === contractId) loading.value = false
   }
 }
 
 async function toggle(row: ContractShare) {
   if (busyId.value !== null) return
+  const contractId = props.contractId
   busyId.value = row.id
   error.value = ''
   try {
     if (row.shared) {
-      await api.unshareContract(props.contractId, row.id)
+      await api.unshareContract(contractId, row.id)
     } else {
-      await api.shareContract(props.contractId, row.id)
+      await api.shareContract(contractId, row.id)
     }
+    if (props.contractId !== contractId) return
     row.shared = !row.shared
   } catch (e) {
-    error.value = (e as Error).message
+    if (props.contractId === contractId) error.value = (e as Error).message
   } finally {
     busyId.value = null
   }
 }
 
 onMounted(load)
-watch(() => `${props.contractId}:${props.editable}`, () => void load())
+watch(
+  () => `${props.contractId}:${props.editable}`,
+  () => {
+    busyId.value = null
+    void load()
+  },
+)
 </script>
 
 <template>

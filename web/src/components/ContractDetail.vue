@@ -468,7 +468,7 @@ async function confirmConcede() {
       </div>
       <p class="mt-2 text-xs leading-relaxed text-zinc-500">
         <template v-if="isExited">
-          你按手记主动认输了这份合约，并于 {{ contract.abandonedOn }} 提前退出。财务口径保持冻结，不再需要打卡。
+          你按手记主动认输了这份合约，并于 {{ contract.abandonedOn }} 提前退出。财务口径保持冻结，退出当天仍可打卡，次日起不再打卡。
         </template>
         <template v-else>
           你按手记主动认输了这份合约。财务口径已冻结，打卡继续到周期结束，但不再解锁额度。

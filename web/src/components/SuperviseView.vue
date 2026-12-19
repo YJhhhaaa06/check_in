@@ -59,11 +59,13 @@ const stateClass = computed(() => {
   return stateTone(data.value.submissionState)
 })
 
-function supervisorHint(state: string) {
+function supervisorHint(state: string, exited = false) {
   if (state === 'missing') return '已超过 7 天未提交对账'
   if (state === 'defaulted') return '已超过 14 天未提交，视为违约'
   if (state === 'abandoned') return '合约已和平退出，历史记录保留'
-  if (state === 'failed') return '合约已主动认输，打卡继续，但不再解锁额度'
+  if (state === 'failed') {
+    return exited ? '合约已主动认输并提前退出，不再打卡' : '合约已主动认输，打卡继续，但不再解锁额度'
+  }
   return ''
 }
 
@@ -123,10 +125,10 @@ function cellClass(d: DayCell) {
             认输于 {{ data.failedOn }}
           </p>
           <p
-            v-else-if="data.status === 'abandoned' && data.abandonedOn"
+            v-if="data.abandonedOn"
             class="mt-2 text-xs text-zinc-400"
           >
-            退出于 {{ data.abandonedOn }}
+            {{ data.status === 'abandoned' ? '退出于' : '提前退出于' }} {{ data.abandonedOn }}
           </p>
           <p v-else-if="data.deadline && !conceded" class="mt-2 text-xs text-zinc-400">
             提交截止 {{ data.deadline }}
@@ -149,10 +151,10 @@ function cellClass(d: DayCell) {
             超出可花额度 <span class="font-medium text-red-600">¥{{ yuan(data.over) }}</span>
           </p>
           <p
-            v-if="!settled && supervisorHint(data.submissionState)"
+            v-if="!settled && supervisorHint(data.submissionState, !!data.abandonedOn)"
             class="mt-3 text-sm text-zinc-500"
           >
-            {{ supervisorHint(data.submissionState) }}
+            {{ supervisorHint(data.submissionState, !!data.abandonedOn) }}
           </p>
 
           <p class="mt-2 text-xs text-zinc-400">
