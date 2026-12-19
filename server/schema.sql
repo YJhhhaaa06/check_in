@@ -206,3 +206,52 @@ CREATE TABLE IF NOT EXISTS contract_pledges (
   PRIMARY KEY (id),
   UNIQUE KEY uk_contract_version (contract_id, version)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 好友备注：单向，只有设置者自己可见；解除好友不删除
+CREATE TABLE IF NOT EXISTS friend_remarks (
+  owner_id   BIGINT UNSIGNED NOT NULL,
+  target_id  BIGINT UNSIGNED NOT NULL,
+  remark     VARCHAR(64)     NOT NULL,
+  updated_at DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (owner_id, target_id),
+  KEY idx_target (target_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 私聊会话：两人一条，user_low_id < user_high_id；不随解除好友删除
+CREATE TABLE IF NOT EXISTS chat_conversations (
+  id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_low_id     BIGINT UNSIGNED NOT NULL,
+  user_high_id    BIGINT UNSIGNED NOT NULL,
+  last_message_id BIGINT UNSIGNED NULL COMMENT '最新一条消息 ID（按 ID 最大值维护），用于排序与预览',
+  created_at      DATETIME        NOT NULL COMMENT 'UTC 时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_pair (user_low_id, user_high_id),
+  KEY idx_high (user_high_id),
+  CONSTRAINT chk_pair_order CHECK (user_low_id < user_high_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 会话成员：每会话固定两行，保存各自的已读位置
+CREATE TABLE IF NOT EXISTS chat_members (
+  conversation_id      BIGINT UNSIGNED NOT NULL,
+  user_id              BIGINT UNSIGNED NOT NULL,
+  last_read_message_id BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '已读到的最大消息 ID；0 表示从未读过',
+  last_read_at         DATETIME        NULL COMMENT 'UTC 时间',
+  joined_at            DATETIME        NOT NULL COMMENT 'UTC 时间',
+  PRIMARY KEY (conversation_id, user_id),
+  KEY idx_user (user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 私聊消息：本期仅纯文本
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id               BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  conversation_id  BIGINT UNSIGNED NOT NULL,
+  sender_id        BIGINT UNSIGNED NOT NULL,
+  content          TEXT            NOT NULL,
+  quote_message_id BIGINT UNSIGNED NULL COMMENT '引用的消息 ID，必须同会话；不存原文快照',
+  recalled_at      DATETIME        NULL COMMENT 'UTC 时间；非空表示已撤回，此时 content 必为空串',
+  client_msg_id    VARCHAR(64)     NULL COMMENT '客户端幂等 ID，可空',
+  created_at       DATETIME        NOT NULL COMMENT 'UTC 时间',
+  PRIMARY KEY (id),
+  KEY idx_conversation_id (conversation_id, id),
+  UNIQUE KEY uk_client_msg (conversation_id, sender_id, client_msg_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
