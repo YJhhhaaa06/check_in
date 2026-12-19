@@ -2,6 +2,8 @@
 import { onMounted, ref } from 'vue'
 import { api, type Friend, type FriendRequests } from '../api'
 
+const emit = defineEmits<{ message: [friend: Friend] }>()
+
 const friends = ref<Friend[]>([])
 const requests = ref<FriendRequests>({ incoming: [], outgoing: [] })
 const loading = ref(true)
@@ -119,7 +121,7 @@ async function decline(id: number) {
 
 async function remove(f: Friend) {
   if (actionId.value) return
-  if (!window.confirm(`解除与 ${f.account} 的好友关系？双方已分享的合约会同时失效。`)) return
+  if (!window.confirm(`解除与 ${f.account} 的好友关系？聊天记录会保留，但双方不能再发消息；已分享的合约会同时失效。`)) return
   actionId.value = f.id
   error.value = ''
   notice.value = ''
@@ -319,6 +321,13 @@ onMounted(load)
               <p class="truncate text-xs text-zinc-400">{{ f.account }}</p>
             </div>
             <div class="flex shrink-0 items-center gap-3">
+              <button
+                type="button"
+                class="text-xs text-zinc-400 underline underline-offset-2 hover:text-zinc-900"
+                @click="emit('message', f)"
+              >
+                发消息
+              </button>
               <button
                 type="button"
                 class="text-xs text-zinc-400 underline underline-offset-2 hover:text-zinc-900 disabled:opacity-30"

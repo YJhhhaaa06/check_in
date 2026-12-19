@@ -210,6 +210,49 @@ export interface ThreadDetail {
   days: MessageDay[]
 }
 
+export interface ChatPeer {
+  id: number
+  account: string
+  name: string
+  isFriend: boolean
+}
+
+export interface QuotedMessage {
+  id: number
+  senderId: number
+  content: string
+  recalled: boolean
+}
+
+export interface ChatMessage {
+  id: number
+  senderId: number
+  content: string
+  quoted: QuotedMessage | null
+  recalled: boolean
+  clientMsgId?: string
+  createdAt: number
+}
+
+export interface ConversationItem {
+  conversationId: number
+  peer: ChatPeer
+  lastMessage: ChatMessage
+  unread: number
+}
+
+export interface ConversationsResponse {
+  conversations: ConversationItem[]
+  unreadTotal: number
+}
+
+export interface ChatThreadResponse {
+  conversationId: number
+  peer: ChatPeer
+  messages: ChatMessage[]
+  hasMore: boolean
+}
+
 export const api = {
   me: () => request<Me>('/api/auth/me'),
 
@@ -303,6 +346,40 @@ export const api = {
 
   markNotificationRead: (id: number) =>
     request<{ ok: boolean }>(`/api/notifications/${id}/read`, { method: 'POST' }),
+
+  listConversations: () => request<ConversationsResponse>('/api/conversations'),
+
+  getConversationMessages: (peerId: number, before?: number, limit?: number) => {
+    const params = new URLSearchParams()
+    if (before) params.set('before', String(before))
+    if (limit) params.set('limit', String(limit))
+    const qs = params.toString()
+    return request<ChatThreadResponse>(
+      `/api/conversations/${peerId}/messages${qs ? `?${qs}` : ''}`,
+    )
+  },
+
+  sendChatMessage: async (
+    peerId: number,
+    body: { content: string; quoteMessageId?: number; clientMsgId?: string },
+  ) => {
+    const res = await request<{ message: ChatMessage }>(
+      `/api/conversations/${peerId}/messages`,
+      { method: 'POST', body: JSON.stringify(body) },
+    )
+    return res.message
+  },
+
+  markConversationRead: (peerId: number) =>
+    request<{ ok: boolean }>(`/api/conversations/${peerId}/read`, { method: 'POST' }),
+
+  recallChatMessage: async (peerId: number, messageId: number) => {
+    const res = await request<{ message: ChatMessage }>(
+      `/api/conversations/${peerId}/messages/${messageId}/recall`,
+      { method: 'POST' },
+    )
+    return res.message
+  },
 
   listContracts: () => request<Contract[]>('/api/contracts'),
 

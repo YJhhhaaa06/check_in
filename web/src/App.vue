@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { api, type BudgetInfo, type Contract, type Me, type ThreadDetail, type ThreadItem } from './api'
+import { computed, nextTick, onMounted, ref } from 'vue'
+import { api, type BudgetInfo, type Contract, type ConversationItem, type Friend, type Me, type ThreadDetail, type ThreadItem } from './api'
 import { stateLabel, stateTone } from './lib/state'
 import AuthModal from './components/AuthModal.vue'
 import BudgetCard from './components/BudgetCard.vue'
 import BudgetModal from './components/BudgetModal.vue'
+import ChatThreadView from './components/ChatThreadView.vue'
+import ChatsView from './components/ChatsView.vue'
 import ContractForm from './components/ContractForm.vue'
 import ContractDetail from './components/ContractDetail.vue'
 import FriendInviteView from './components/FriendInviteView.vue'
@@ -26,13 +28,22 @@ const current = ref<Contract | null>(null)
 const me = ref<Me | null>(null)
 const budget = ref<BudgetInfo | null>(null)
 const authMode = ref<'login' | 'register' | 'password' | null>(null)
-const tab = ref<'main' | 'friends' | 'supervised' | 'messages'>('main')
+const tab = ref<'main' | 'friends' | 'supervised' | 'chats'>('main')
 const supervisedId = ref<number | null>(null)
 const threads = ref<ThreadItem[]>([])
 const unreadThreads = ref(0)
 const criticalUnread = ref(0)
 const threadPeerId = ref<number | null>(null)
 const thread = ref<ThreadDetail | null>(null)
+const notificationsOpen = ref(false)
+const conversations = ref<ConversationItem[]>([])
+const chatUnreadTotal = ref(0)
+const chatLoading = ref(false)
+const chatListError = ref('')
+const activeChatPeerId = ref<number | null>(null)
+const envelopeEl = ref<HTMLButtonElement | null>(null)
+const notificationCloseEl = ref<HTMLButtonElement | null>(null)
+let conversationRequestSeq = 0
 const showBudget = ref(false)
 const showNickname = ref(false)
 const creating = ref(false)
@@ -71,11 +82,65 @@ async function loadThreads() {
   }
 }
 
-async function openMessages() {
-  tab.value = 'messages'
+async function loadConversations() {
+  const seq = ++conversationRequestSeq
+  if (!me.value?.authenticated) {
+    conversations.value = []
+    chatUnreadTotal.value = 0
+    chatLoading.value = false
+    chatListError.value = ''
+    return
+  }
+  chatLoading.value = true
+  chatListError.value = ''
+  try {
+    const res = await api.listConversations()
+    if (seq !== conversationRequestSeq || !me.value?.authenticated) return
+    conversations.value = res.conversations
+    chatUnreadTotal.value = res.unreadTotal
+  } catch (e) {
+    if (seq !== conversationRequestSeq || !me.value?.authenticated) return
+    chatListError.value = (e as Error).message
+  } finally {
+    if (seq === conversationRequestSeq) chatLoading.value = false
+  }
+}
+
+async function openChats() {
+  tab.value = 'chats'
+  activeChatPeerId.value = null
+  await loadConversations()
+}
+
+function openChatWith(friend: Friend) {
+  tab.value = 'chats'
+  activeChatPeerId.value = friend.id
+  void loadConversations()
+}
+
+function openChatFromList(peerId: number) {
+  activeChatPeerId.value = peerId
+}
+
+function closeChatThread() {
+  activeChatPeerId.value = null
+  void loadConversations()
+}
+
+async function openNotifications() {
+  notificationsOpen.value = true
   threadPeerId.value = null
   thread.value = null
+  await nextTick()
+  notificationCloseEl.value?.focus()
   await loadThreads()
+}
+
+function closeNotifications() {
+  notificationsOpen.value = false
+  threadPeerId.value = null
+  thread.value = null
+  void nextTick(() => envelopeEl.value?.focus())
 }
 
 async function openThread(peerId: number) {
@@ -122,6 +187,7 @@ async function load() {
     creating.value = !current.value
     await loadBudget()
     void loadThreads()
+    void loadConversations()
   } catch (e) {
     error.value = (e as Error).message
   } finally {
@@ -153,6 +219,7 @@ function onNicknameSaved(name: string) {
 }
 
 function openContract(id: number) {
+  notificationsOpen.value = false
   const own = contracts.value.find((c) => c.id === id)
   if (own) {
     current.value = own
@@ -170,6 +237,12 @@ function onAuthDone(user: Me) {
   supervisedId.value = null
   threadPeerId.value = null
   thread.value = null
+  notificationsOpen.value = false
+  conversationRequestSeq++
+  conversations.value = []
+  chatUnreadTotal.value = 0
+  chatListError.value = ''
+  activeChatPeerId.value = null
   creating.value = false
   showBudget.value = false
   showNickname.value = false
@@ -184,6 +257,12 @@ async function logout() {
     supervisedId.value = null
     threadPeerId.value = null
     thread.value = null
+    notificationsOpen.value = false
+    conversationRequestSeq++
+    conversations.value = []
+    chatUnreadTotal.value = 0
+    chatListError.value = ''
+    activeChatPeerId.value = null
     creating.value = false
     showBudget.value = false
     showNickname.value = false
@@ -216,7 +295,34 @@ onMounted(() => {
             <p class="mt-1 text-sm text-zinc-500">你的自律，是你消费的许可证</p>
           </div>
           <button
-            v-if="me && !me.authenticated"
+            v-if="me && me.authenticated"
+            ref="envelopeEl"
+            type="button"
+            class="relative shrink-0 rounded-full border border-zinc-300 bg-white p-2 text-zinc-600 transition hover:border-zinc-900 hover:text-zinc-900"
+            aria-label="通知"
+            @click="openNotifications"
+          >
+            <svg
+              class="h-5 w-5"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              aria-hidden="true"
+            >
+              <rect x="3" y="5" width="18" height="14" rx="2"></rect>
+              <path d="m3 7 9 6 9-6"></path>
+            </svg>
+            <span
+              v-if="unreadThreads > 0"
+              class="absolute -right-1.5 -top-1.5 min-w-[16px] rounded-full px-1 py-0.5 text-center text-[10px] leading-none text-white"
+              :class="criticalUnread > 0 ? 'bg-red-600' : 'bg-zinc-500'"
+            >
+              {{ unreadThreads > 99 ? '99+' : unreadThreads }}
+            </span>
+          </button>
+          <button
+            v-else-if="me && !me.authenticated"
             type="button"
             class="shrink-0 rounded-full border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 transition hover:border-zinc-900"
             @click="authMode = 'login'"
@@ -300,17 +406,16 @@ onMounted(() => {
         <button
           type="button"
           class="flex-1 rounded-lg py-2 font-medium transition"
-          :class="tab === 'messages' ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-500'"
-          @click="openMessages"
+          :class="tab === 'chats' ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-500'"
+          @click="openChats"
         >
           <span class="inline-flex items-center gap-1">
-            消息
+            会话
             <span
-              v-if="unreadThreads > 0"
-              class="rounded-full px-1.5 py-0.5 text-[10px] leading-none text-white"
-              :class="criticalUnread > 0 ? 'bg-red-600' : 'bg-red-500'"
+              v-if="chatUnreadTotal > 0"
+              class="rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] leading-none text-white"
             >
-              {{ unreadThreads > 99 ? '99+' : unreadThreads }}
+              {{ chatUnreadTotal > 99 ? '99+' : chatUnreadTotal }}
             </span>
           </span>
         </button>
@@ -372,16 +477,56 @@ onMounted(() => {
           </div>
         </div>
       </template>
-      <FriendsView v-else-if="tab === 'friends'" />
+      <FriendsView v-else-if="tab === 'friends'" @message="openChatWith" />
       <SupervisedList v-else-if="tab === 'supervised'" @open="(id) => (supervisedId = id)" />
-      <MessageThreadView
-        v-else-if="thread"
-        :detail="thread"
-        @back="closeThread"
-        @confirm="confirmMessage"
-        @open-contract="openContract"
-      />
-      <MessagesView v-else :threads="threads" @open="openThread" />
+      <template v-else-if="tab === 'chats'">
+        <ChatThreadView
+          v-if="activeChatPeerId !== null"
+          :key="activeChatPeerId"
+          :peer-id="activeChatPeerId"
+          :on-changed="loadConversations"
+          @back="closeChatThread"
+        />
+        <ChatsView
+          v-else
+          :conversations="conversations"
+          :loading="chatLoading"
+          :error="chatListError"
+          @open="openChatFromList"
+          @refresh="loadConversations"
+        />
+      </template>
+    </div>
+
+    <div
+      v-if="notificationsOpen"
+      role="dialog"
+      aria-modal="true"
+      aria-label="通知中心"
+      tabindex="-1"
+      class="fixed inset-0 z-40 overflow-y-auto bg-zinc-50"
+      @keydown.esc="closeNotifications"
+    >
+      <div class="mx-auto max-w-md px-5 pb-24 pt-6">
+        <div class="mb-3 flex justify-end">
+          <button
+            ref="notificationCloseEl"
+            type="button"
+            class="text-xs text-zinc-500 underline underline-offset-2 hover:text-zinc-900"
+            @click="closeNotifications"
+          >
+            关闭
+          </button>
+        </div>
+        <MessageThreadView
+          v-if="thread"
+          :detail="thread"
+          @back="closeThread"
+          @confirm="confirmMessage"
+          @open-contract="openContract"
+        />
+        <MessagesView v-else :threads="threads" @open="openThread" />
+      </div>
     </div>
 
     <BudgetModal

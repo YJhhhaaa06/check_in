@@ -21,9 +21,9 @@ function displayName(t: ThreadItem) {
 <template>
   <section class="space-y-5">
     <div>
-      <h2 class="text-base font-semibold tracking-tight">消息</h2>
+      <h2 class="text-base font-semibold tracking-tight">通知</h2>
       <p class="mt-1 text-xs leading-relaxed text-zinc-500">
-        每位被监督者一个会话，规则改动不会把列表刷满；当天改了几处会在会话里汇总成一行。
+        合约、监督与好友事件会汇总在这里；违约、退出等重要消息需要逐条确认。
       </p>
     </div>
 
