@@ -124,6 +124,7 @@ export interface Friend {
   id: number
   account: string
   name: string
+  remark?: string
 }
 
 export interface FriendRequest {
@@ -232,7 +233,22 @@ export const api = {
       body: JSON.stringify({ currentPassword, newPassword }),
     }),
 
+  updateMeName: (name: string) =>
+    request<Me>('/api/auth/me', {
+      method: 'PATCH',
+      body: JSON.stringify({ name }),
+    }),
+
   listFriends: () => request<Friend[]>('/api/friends'),
+
+  setFriendRemark: (id: number, remark: string) =>
+    request<{ remark: string }>(`/api/friends/${id}/remark`, {
+      method: 'PUT',
+      body: JSON.stringify({ remark }),
+    }),
+
+  clearFriendRemark: (id: number) =>
+    request<{ ok: boolean }>(`/api/friends/${id}/remark`, { method: 'DELETE' }),
 
   listFriendRequests: () => request<FriendRequests>('/api/friends/requests'),
 

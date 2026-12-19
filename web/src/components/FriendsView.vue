@@ -13,6 +13,9 @@ const actionId = ref<number | null>(null)
 const inviteUrl = ref('')
 const inviteCopied = ref(false)
 const inviteLoading = ref(false)
+const editingId = ref<number | null>(null)
+const remarkDraft = ref('')
+const remarkSaving = ref(false)
 
 async function createInvite() {
   if (inviteLoading.value) return
@@ -122,12 +125,66 @@ async function remove(f: Friend) {
   notice.value = ''
   try {
     await api.removeFriend(f.id)
+    if (editingId.value === f.id) cancelEditRemark()
     notice.value = `已解除与 ${f.account} 的好友关系`
     await refresh()
   } catch (e) {
     error.value = (e as Error).message
   } finally {
     actionId.value = null
+  }
+}
+
+function startEditRemark(f: Friend) {
+  editingId.value = f.id
+  remarkDraft.value = f.remark ?? ''
+  error.value = ''
+  notice.value = ''
+}
+
+function cancelEditRemark() {
+  editingId.value = null
+  remarkDraft.value = ''
+}
+
+async function saveRemark(f: Friend) {
+  if (remarkSaving.value) return
+  const remark = remarkDraft.value.trim()
+  if (!remark) {
+    error.value = '备注不能为空'
+    return
+  }
+  remarkSaving.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    await api.setFriendRemark(f.id, remark)
+    editingId.value = null
+    remarkDraft.value = ''
+    notice.value = '备注已保存'
+    await refresh()
+  } catch (e) {
+    error.value = (e as Error).message
+  } finally {
+    remarkSaving.value = false
+  }
+}
+
+async function clearRemark(f: Friend) {
+  if (remarkSaving.value) return
+  remarkSaving.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    await api.clearFriendRemark(f.id)
+    editingId.value = null
+    remarkDraft.value = ''
+    notice.value = '备注已清除'
+    await refresh()
+  } catch (e) {
+    error.value = (e as Error).message
+  } finally {
+    remarkSaving.value = false
   }
 }
 
@@ -255,23 +312,74 @@ onMounted(load)
         >
           还没有好友。输入对方账号发送申请。
         </p>
-        <div
-          v-for="f in friends"
-          :key="f.id"
-          class="flex items-center justify-between gap-3 rounded-xl bg-white px-4 py-3"
-        >
-          <div class="min-w-0">
-            <p class="truncate text-sm">{{ f.name || f.account }}</p>
-            <p class="truncate text-xs text-zinc-400">{{ f.account }}</p>
+        <div v-for="f in friends" :key="f.id" class="rounded-xl bg-white px-4 py-3">
+          <div class="flex items-center justify-between gap-3">
+            <div class="min-w-0">
+              <p class="truncate text-sm">{{ f.name || f.account }}</p>
+              <p class="truncate text-xs text-zinc-400">{{ f.account }}</p>
+            </div>
+            <div class="flex shrink-0 items-center gap-3">
+              <button
+                type="button"
+                class="text-xs text-zinc-400 underline underline-offset-2 hover:text-zinc-900 disabled:opacity-30"
+                :disabled="actionId === f.id || remarkSaving"
+                @click="startEditRemark(f)"
+              >
+                备注
+              </button>
+              <button
+                type="button"
+                class="text-xs text-zinc-400 underline underline-offset-2 hover:text-zinc-900 disabled:opacity-30"
+                :disabled="actionId === f.id"
+                @click="remove(f)"
+              >
+                解除
+              </button>
+            </div>
           </div>
-          <button
-            type="button"
-            class="shrink-0 text-xs text-zinc-400 underline underline-offset-2 hover:text-zinc-900 disabled:opacity-30"
-            :disabled="actionId === f.id"
-            @click="remove(f)"
+
+          <form
+            v-if="editingId === f.id"
+            class="mt-3 space-y-2 border-t border-zinc-100 pt-3"
+            @submit.prevent="saveRemark(f)"
           >
-            解除
-          </button>
+            <div class="flex gap-2">
+              <input
+                v-model="remarkDraft"
+                type="text"
+                placeholder="备注名（最多 24 个字符）"
+                :aria-label="`${f.name || f.account} 的备注`"
+                class="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-zinc-900"
+              />
+              <button
+                type="submit"
+                :disabled="remarkSaving || !remarkDraft.trim()"
+                class="shrink-0 rounded-lg bg-zinc-900 px-3 text-xs font-medium text-white disabled:opacity-30"
+              >
+                {{ remarkSaving ? '保存中…' : '保存' }}
+              </button>
+            </div>
+            <div class="flex items-center justify-between text-xs">
+              <button
+                v-if="f.remark"
+                type="button"
+                class="text-zinc-500 underline underline-offset-2 hover:text-zinc-900 disabled:opacity-30"
+                :disabled="remarkSaving"
+                @click="clearRemark(f)"
+              >
+                清除备注
+              </button>
+              <span v-else class="text-zinc-300">备注仅自己可见</span>
+              <button
+                type="button"
+                class="px-1 text-zinc-400 underline underline-offset-2 disabled:opacity-30"
+                :disabled="remarkSaving"
+                @click="cancelEditRemark"
+              >
+                取消
+              </button>
+            </div>
+          </form>
         </div>
       </div>
     </template>

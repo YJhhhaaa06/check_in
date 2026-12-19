@@ -11,6 +11,7 @@ import FriendInviteView from './components/FriendInviteView.vue'
 import FriendsView from './components/FriendsView.vue'
 import MessagesView from './components/MessagesView.vue'
 import MessageThreadView from './components/MessageThreadView.vue'
+import NicknameModal from './components/NicknameModal.vue'
 import SupervisedList from './components/SupervisedList.vue'
 import SuperviseView from './components/SuperviseView.vue'
 
@@ -33,6 +34,7 @@ const criticalUnread = ref(0)
 const threadPeerId = ref<number | null>(null)
 const thread = ref<ThreadDetail | null>(null)
 const showBudget = ref(false)
+const showNickname = ref(false)
 const creating = ref(false)
 const loading = ref(true)
 const error = ref('')
@@ -145,6 +147,11 @@ function onBudgetSaved(b: BudgetInfo) {
   showBudget.value = false
 }
 
+function onNicknameSaved(name: string) {
+  if (me.value) me.value = { ...me.value, name }
+  showNickname.value = false
+}
+
 function openContract(id: number) {
   const own = contracts.value.find((c) => c.id === id)
   if (own) {
@@ -165,6 +172,7 @@ function onAuthDone(user: Me) {
   thread.value = null
   creating.value = false
   showBudget.value = false
+  showNickname.value = false
   void load()
 }
 
@@ -178,6 +186,7 @@ async function logout() {
     thread.value = null
     creating.value = false
     showBudget.value = false
+    showNickname.value = false
     await load()
   } catch (e) {
     error.value = (e as Error).message
@@ -219,10 +228,18 @@ onMounted(() => {
           v-if="me && me.authenticated"
           class="mt-4 flex items-center justify-between gap-3 border-t border-zinc-200 pt-3"
         >
-          <span class="min-w-0 truncate text-xs text-zinc-400" :title="me.account">
-            {{ me.account }}
-          </span>
+          <div class="min-w-0">
+            <p class="truncate text-xs font-medium text-zinc-600">{{ me.name || me.account }}</p>
+            <p class="truncate text-[11px] text-zinc-400" :title="me.account">{{ me.account }}</p>
+          </div>
           <div class="flex shrink-0 items-center gap-3">
+            <button
+              type="button"
+              class="text-xs text-zinc-500 underline underline-offset-2 hover:text-zinc-900"
+              @click="showNickname = true"
+            >
+              修改昵称
+            </button>
             <button
               type="button"
               class="text-xs text-zinc-500 underline underline-offset-2 hover:text-zinc-900"
@@ -372,6 +389,13 @@ onMounted(() => {
       :budget="budget"
       @close="showBudget = false"
       @saved="onBudgetSaved"
+    />
+
+    <NicknameModal
+      v-if="showNickname"
+      :current-name="me?.name ?? ''"
+      @close="showNickname = false"
+      @saved="onNicknameSaved"
     />
 
     <AuthModal
