@@ -104,36 +104,31 @@ async function refreshLatest() {
   actionError.value = ''
   let failed = false
   try {
-    const previous = thread.value
     const data = await api.getConversationMessages(props.peerId)
-    // 与本地已加载消息按 ID 合并：保留本地更新过的消息与撤回态，避免旧快照覆盖。
+    // 以最新一页为基准合并：保留请求期间本地新增/已撤回的状态，丢弃更早页面避免出现中间缺口。
     const local = messages.value
-    const mergedMap = new Map<number, ChatMessage>()
-    for (const m of data.messages) mergedMap.set(m.id, m)
-    for (const localMsg of local) {
-      const respMsg = mergedMap.get(localMsg.id)
-      if (!respMsg) {
-        mergedMap.set(localMsg.id, localMsg)
-        continue
-      }
-      let merged = respMsg
+    const localMap = new Map(local.map((m) => [m.id, m]))
+    const merged = data.messages.map((respMsg) => {
+      const localMsg = localMap.get(respMsg.id)
+      if (!localMsg) return respMsg
+      let next = respMsg
       if (localMsg.recalled && !respMsg.recalled) {
-        merged = { ...respMsg, recalled: true, content: '' }
+        next = { ...respMsg, recalled: true, content: '' }
       }
-      if (localMsg.quoted?.recalled && merged.quoted && !merged.quoted.recalled) {
-        merged = { ...merged, quoted: { ...merged.quoted, content: '', recalled: true } }
+      if (localMsg.quoted?.recalled && next.quoted && !next.quoted.recalled) {
+        next = { ...next, quoted: { ...next.quoted, content: '', recalled: true } }
       }
-      mergedMap.set(localMsg.id, merged)
-    }
-    const merged = [...mergedMap.values()].sort((a, b) => a.id - b.id)
-    const respOldest = data.messages[0]?.id
-    const localHasOlder = respOldest !== undefined && local.some((m) => m.id < respOldest)
-    messages.value = merged
+      return next
+    })
+    const respMax = data.messages[data.messages.length - 1]?.id
+    const localNewer = local.filter((m) => respMax !== undefined && m.id > respMax)
+    const mergedAll = [...merged, ...localNewer].sort((a, b) => a.id - b.id)
+    messages.value = mergedAll
     thread.value = {
       conversationId: data.conversationId,
       peer: data.peer,
-      messages: merged,
-      hasMore: localHasOlder ? (previous?.hasMore ?? false) : data.hasMore,
+      messages: mergedAll,
+      hasMore: data.hasMore,
     }
     await markReadIfVisible()
     await nextTick()
