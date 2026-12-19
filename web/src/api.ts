@@ -253,6 +253,19 @@ export interface ChatThreadResponse {
   hasMore: boolean
 }
 
+export interface MessageCreatedEvent {
+  conversationId: number
+  peer: ChatPeer
+  message: ChatMessage
+}
+
+export interface MessageRecalledEvent {
+  conversationId: number
+  peerId: number
+  messageId: number
+  recalledAt: number
+}
+
 export const api = {
   me: () => request<Me>('/api/auth/me'),
 

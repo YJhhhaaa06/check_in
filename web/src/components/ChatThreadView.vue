@@ -23,6 +23,7 @@ const composerEl = ref<HTMLTextAreaElement | null>(null)
 const now = ref(Date.now())
 
 let ticker: ReturnType<typeof setInterval> | null = null
+let pendingResync = false
 
 const peer = computed(() => thread.value?.peer ?? null)
 const isFriend = computed(() => peer.value?.isFriend ?? false)
@@ -60,6 +61,16 @@ function scrollBottom() {
   if (el) el.scrollTop = el.scrollHeight
 }
 
+async function markReadIfVisible() {
+  if (document.visibilityState !== 'visible') return
+  try {
+    await api.markConversationRead(props.peerId)
+  } catch {
+    // 标记已读失败不阻塞阅读，下次进入再试
+  }
+  props.onChanged()
+}
+
 async function load() {
   loading.value = true
   pageError.value = ''
@@ -70,15 +81,14 @@ async function load() {
     const data = await api.getConversationMessages(props.peerId)
     thread.value = data
     messages.value = data.messages
-    try {
-      await api.markConversationRead(props.peerId)
-    } catch {
-      // 标记已读失败不阻塞阅读，下次进入再试
-    }
-    props.onChanged()
+    await markReadIfVisible()
     loading.value = false
     await nextTick()
     scrollBottom()
+    if (pendingResync) {
+      pendingResync = false
+      void refreshLatest()
+    }
   } catch (e) {
     pageError.value = (e as Error).message
     loading.value = false
@@ -86,25 +96,57 @@ async function load() {
 }
 
 async function refreshLatest() {
-  if (refreshing.value || loading.value) return
+  if (refreshing.value || loading.value) {
+    pendingResync = true
+    return
+  }
   refreshing.value = true
   actionError.value = ''
+  let failed = false
   try {
+    const previous = thread.value
     const data = await api.getConversationMessages(props.peerId)
-    thread.value = data
-    messages.value = data.messages
-    try {
-      await api.markConversationRead(props.peerId)
-    } catch {
-      // 标记已读失败不阻塞阅读
+    // 与本地已加载消息按 ID 合并：保留本地更新过的消息与撤回态，避免旧快照覆盖。
+    const local = messages.value
+    const mergedMap = new Map<number, ChatMessage>()
+    for (const m of data.messages) mergedMap.set(m.id, m)
+    for (const localMsg of local) {
+      const respMsg = mergedMap.get(localMsg.id)
+      if (!respMsg) {
+        mergedMap.set(localMsg.id, localMsg)
+        continue
+      }
+      let merged = respMsg
+      if (localMsg.recalled && !respMsg.recalled) {
+        merged = { ...respMsg, recalled: true, content: '' }
+      }
+      if (localMsg.quoted?.recalled && merged.quoted && !merged.quoted.recalled) {
+        merged = { ...merged, quoted: { ...merged.quoted, content: '', recalled: true } }
+      }
+      mergedMap.set(localMsg.id, merged)
     }
-    props.onChanged()
+    const merged = [...mergedMap.values()].sort((a, b) => a.id - b.id)
+    const respOldest = data.messages[0]?.id
+    const localHasOlder = respOldest !== undefined && local.some((m) => m.id < respOldest)
+    messages.value = merged
+    thread.value = {
+      conversationId: data.conversationId,
+      peer: data.peer,
+      messages: merged,
+      hasMore: localHasOlder ? (previous?.hasMore ?? false) : data.hasMore,
+    }
+    await markReadIfVisible()
     await nextTick()
     scrollBottom()
   } catch (e) {
+    failed = true
     actionError.value = (e as Error).message
   } finally {
     refreshing.value = false
+    if (!failed && pendingResync) {
+      pendingResync = false
+      void refreshLatest()
+    }
   }
 }
 
@@ -192,20 +234,27 @@ function startQuote(m: ChatMessage) {
   composerEl.value?.focus()
 }
 
+function applyRecalled(messageId: number, updated?: ChatMessage) {
+  messages.value = messages.value.map((x) => {
+    let next = updated && x.id === updated.id ? updated : x
+    if (!updated && x.id === messageId) {
+      next = { ...x, recalled: true, content: '' }
+    }
+    if (x.quoted && x.quoted.id === messageId) {
+      next = { ...next, quoted: { ...x.quoted, content: '', recalled: true } }
+    }
+    return next
+  })
+  if (quoting.value?.id === messageId) quoting.value = null
+}
+
 async function recall(m: ChatMessage) {
   if (recallingId.value !== null) return
   recallingId.value = m.id
   actionError.value = ''
   try {
     const updated = await api.recallChatMessage(props.peerId, m.id)
-    messages.value = messages.value.map((x) => {
-      let next = x.id === updated.id ? updated : x
-      if (x.quoted && x.quoted.id === updated.id) {
-        next = { ...next, quoted: { ...x.quoted, content: '', recalled: true } }
-      }
-      return next
-    })
-    if (quoting.value?.id === updated.id) quoting.value = null
+    applyRecalled(updated.id, updated)
     props.onChanged()
   } catch (e) {
     actionError.value = (e as Error).message
@@ -213,6 +262,29 @@ async function recall(m: ChatMessage) {
     recallingId.value = null
   }
 }
+
+async function handleCreated(message: ChatMessage) {
+  if (!thread.value || loading.value) {
+    pendingResync = true
+    return
+  }
+  if (messages.value.some((m) => m.id === message.id)) return
+  const el = listEl.value
+  const atBottom = el ? el.scrollHeight - el.scrollTop - el.clientHeight < 80 : true
+  messages.value = [...messages.value, message]
+  await nextTick()
+  if (atBottom) scrollBottom()
+  await markReadIfVisible()
+}
+
+function handleRecalled(messageId: number) {
+  if (!thread.value || loading.value) {
+    pendingResync = true
+  }
+  applyRecalled(messageId)
+}
+
+defineExpose({ handleCreated, handleRecalled, refreshLatest })
 
 onMounted(() => {
   ticker = setInterval(() => {

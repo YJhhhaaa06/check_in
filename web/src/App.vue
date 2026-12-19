@@ -1,6 +1,17 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
-import { api, type BudgetInfo, type Contract, type ConversationItem, type Friend, type Me, type ThreadDetail, type ThreadItem } from './api'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import {
+  api,
+  type BudgetInfo,
+  type Contract,
+  type ConversationItem,
+  type Friend,
+  type Me,
+  type MessageCreatedEvent,
+  type MessageRecalledEvent,
+  type ThreadDetail,
+  type ThreadItem,
+} from './api'
 import { stateLabel, stateTone } from './lib/state'
 import AuthModal from './components/AuthModal.vue'
 import BudgetCard from './components/BudgetCard.vue'
@@ -43,7 +54,12 @@ const chatListError = ref('')
 const activeChatPeerId = ref<number | null>(null)
 const envelopeEl = ref<HTMLButtonElement | null>(null)
 const notificationCloseEl = ref<HTMLButtonElement | null>(null)
+const chatThreadRef = ref<InstanceType<typeof ChatThreadView> | null>(null)
 let conversationRequestSeq = 0
+let eventSource: EventSource | null = null
+let sseHadError = false
+let eventReconnectTimer: ReturnType<typeof setTimeout> | null = null
+let eventReconnectDelay = 3000
 const showBudget = ref(false)
 const showNickname = ref(false)
 const creating = ref(false)
@@ -143,6 +159,105 @@ function closeNotifications() {
   void nextTick(() => envelopeEl.value?.focus())
 }
 
+function clearEventReconnectTimer() {
+  if (eventReconnectTimer !== null) {
+    clearTimeout(eventReconnectTimer)
+    eventReconnectTimer = null
+  }
+}
+
+function disconnectEvents() {
+  if (eventSource) {
+    const es = eventSource
+    eventSource = null
+    es.close()
+  }
+  clearEventReconnectTimer()
+  sseHadError = false
+  eventReconnectDelay = 3000
+}
+
+function scheduleEventReconnect() {
+  if (eventReconnectTimer !== null || !me.value?.authenticated) return
+  const delay = eventReconnectDelay
+  eventReconnectDelay = Math.min(eventReconnectDelay * 2, 30000)
+  eventReconnectTimer = setTimeout(() => {
+    eventReconnectTimer = null
+    if (me.value?.authenticated) connectEvents(false)
+  }, delay)
+}
+
+function syncAfterReconnect() {
+  void loadThreads()
+  void loadConversations()
+  if (activeChatPeerId.value !== null) {
+    void chatThreadRef.value?.refreshLatest()
+  }
+}
+
+function connectEvents(resetBackoff = true) {
+  if (eventSource) {
+    const old = eventSource
+    eventSource = null
+    old.close()
+  }
+  clearEventReconnectTimer()
+  if (resetBackoff) eventReconnectDelay = 3000
+  if (!me.value?.authenticated) return
+  const es = new EventSource('/api/events')
+  eventSource = es
+  es.onopen = () => {
+    eventReconnectDelay = 3000
+    if (sseHadError) {
+      sseHadError = false
+      syncAfterReconnect()
+    }
+  }
+  es.onerror = () => {
+    sseHadError = true
+    // 网络错误时浏览器自动重连；被服务端拒绝（fail connection）时需手动重建。
+    if (es.readyState === EventSource.CLOSED && eventSource === es) {
+      eventSource = null
+      es.close()
+      scheduleEventReconnect()
+    }
+  }
+  es.addEventListener('message.created', (ev) => {
+    try {
+      const data = JSON.parse((ev as MessageEvent).data) as MessageCreatedEvent
+      if (activeChatPeerId.value !== null && activeChatPeerId.value === data.peer.id) {
+        void chatThreadRef.value?.handleCreated(data.message)
+      }
+      void loadConversations()
+    } catch {
+      // 忽略格式异常的事件
+    }
+  })
+  es.addEventListener('message.recalled', (ev) => {
+    try {
+      const data = JSON.parse((ev as MessageEvent).data) as MessageRecalledEvent
+      if (activeChatPeerId.value !== null && activeChatPeerId.value === data.peerId) {
+        chatThreadRef.value?.handleRecalled(data.messageId)
+      }
+      void loadConversations()
+    } catch {
+      // 忽略格式异常的事件
+    }
+  })
+}
+
+function onVisibilityChange() {
+  if (document.visibilityState !== 'visible' || !me.value?.authenticated) return
+  if (!eventSource || eventSource.readyState === EventSource.CLOSED) {
+    connectEvents(false)
+  }
+  void loadThreads()
+  void loadConversations()
+  if (activeChatPeerId.value !== null) {
+    void chatThreadRef.value?.refreshLatest()
+  }
+}
+
 async function openThread(peerId: number) {
   threadPeerId.value = peerId
   try {
@@ -185,6 +300,13 @@ async function load() {
     contracts.value = list
     current.value = list.find((c) => c.status === 'active') ?? list[0] ?? null
     creating.value = !current.value
+    if (user.authenticated) {
+      if (!eventSource || eventSource.readyState === EventSource.CLOSED) {
+        connectEvents(false)
+      }
+    } else {
+      disconnectEvents()
+    }
     await loadBudget()
     void loadThreads()
     void loadConversations()
@@ -232,6 +354,7 @@ function openContract(id: number) {
 
 function onAuthDone(user: Me) {
   me.value = user
+  disconnectEvents()
   authMode.value = null
   tab.value = 'main'
   supervisedId.value = null
@@ -246,6 +369,7 @@ function onAuthDone(user: Me) {
   creating.value = false
   showBudget.value = false
   showNickname.value = false
+  if (user.authenticated) connectEvents()
   void load()
 }
 
@@ -253,6 +377,7 @@ async function logout() {
   error.value = ''
   try {
     await api.logout()
+    disconnectEvents()
     tab.value = 'main'
     supervisedId.value = null
     threadPeerId.value = null
@@ -273,7 +398,13 @@ async function logout() {
 }
 
 onMounted(() => {
+  document.addEventListener('visibilitychange', onVisibilityChange)
   if (!shareToken.value && !inviteToken.value) load()
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+  disconnectEvents()
 })
 </script>
 
@@ -482,6 +613,7 @@ onMounted(() => {
       <template v-else-if="tab === 'chats'">
         <ChatThreadView
           v-if="activeChatPeerId !== null"
+          ref="chatThreadRef"
           :key="activeChatPeerId"
           :peer-id="activeChatPeerId"
           :on-changed="loadConversations"
