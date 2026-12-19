@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { api, type BudgetInfo, type Contract, type DayCell, type Goal, type SettlementResult } from '../api'
+import { api, type Contract, type DayCell, type Goal, type SettlementResult } from '../api'
 import { yuan } from '../lib/money'
 import { stateHint, stateLabel, stateTone } from '../lib/state'
 import EditContractModal from './EditContractModal.vue'
@@ -8,11 +8,13 @@ import LedgerCard from './LedgerCard.vue'
 import PledgeCard from './PledgeCard.vue'
 import SettlementPanel from './SettlementPanel.vue'
 import SharePanel from './SharePanel.vue'
+import SheetModal from './SheetModal.vue'
+
+type MenuView = 'root' | 'ledger' | 'pledge' | 'supervisors' | 'strict'
 
 const props = defineProps<{
   contract: Contract
   authenticated: boolean
-  budgetInfo: BudgetInfo | null
 }>()
 const emit = defineEmits<{ updated: [Contract]; openFriends: []; createNew: [] }>()
 
@@ -29,6 +31,8 @@ const showConcede = ref(false)
 const conceding = ref(false)
 const shareUrl = ref('')
 const shareCopied = ref(false)
+const showMenu = ref(false)
+const menuView = ref<MenuView>('root')
 
 const state = computed(() => props.contract.submissionState)
 const todayCell = computed(() => props.contract.calendar.find((d) => d.isToday))
@@ -38,6 +42,29 @@ const isExited = computed(() => isConceded.value && !!props.contract.abandonedOn
 const isAfterExit = computed(
   () => isExited.value && localDate() > (props.contract.abandonedOn ?? ''),
 )
+const periodEndDate = computed(() => contractPeriodEnd())
+const ledgerVisible = computed(() => {
+  const today = localDate()
+  const editable =
+    props.contract.status === 'active' &&
+    props.contract.startDate <= today &&
+    today <= contractPeriodEnd()
+  return editable || props.contract.ledgerTotal > 0
+})
+const menuTitle = computed(() => {
+  switch (menuView.value) {
+    case 'ledger':
+      return '手记'
+    case 'pledge':
+      return '承诺资料'
+    case 'supervisors':
+      return props.authenticated ? '监督者' : '只读链接'
+    case 'strict':
+      return '严格模式'
+    default:
+      return ''
+  }
+})
 
 function localDate() {
   const d = new Date()
@@ -142,6 +169,42 @@ const allChecked = computed(
   () => activeGoals.value.length > 0 && unchecked.value.length === 0,
 )
 const dailyQuota = computed(() => activeGoals.value.reduce((s, g) => s + g.dailyQuota, 0))
+
+function openMenu() {
+  error.value = ''
+  menuView.value = 'root'
+  showMenu.value = true
+}
+
+function closeMenu() {
+  showMenu.value = false
+  error.value = ''
+}
+
+function onMenuEdit() {
+  closeMenu()
+  showEdit.value = true
+}
+
+function onMenuSettle() {
+  closeMenu()
+  showSettlement.value = true
+}
+
+function onMenuAbandon() {
+  closeMenu()
+  askAbandon()
+}
+
+function onMenuConcede() {
+  closeMenu()
+  askConcede()
+}
+
+function onMenuOpenFriends() {
+  closeMenu()
+  emit('openFriends')
+}
 
 async function invite() {
   error.value = ''
@@ -399,7 +462,7 @@ async function confirmConcede() {
           />
         </div>
         <p v-else class="mt-2 text-xs leading-relaxed text-zinc-400">
-          你还没有设置承诺资料，认输只会通知监督者，没有资料可推。
+          还没有设置承诺资料，认输只会通知监督者，没有资料可推。
         </p>
         <p v-if="error" class="mt-2 text-xs text-red-600">{{ error }}</p>
         <div class="mt-4 flex justify-end gap-3">
@@ -435,12 +498,16 @@ async function confirmConcede() {
           </span>
         </div>
         <button
-          v-if="isEditable"
           type="button"
-          class="shrink-0 text-xs text-zinc-400 underline underline-offset-2 hover:text-zinc-900"
-          @click="showEdit = true"
+          class="shrink-0 rounded-full border border-zinc-200 bg-white p-1.5 text-zinc-500 transition hover:border-zinc-900 hover:text-zinc-900"
+          aria-label="合约设置与更多"
+          @click="openMenu"
         >
-          编辑规则
+          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <circle cx="5" cy="12" r="1.7"></circle>
+            <circle cx="12" cy="12" r="1.7"></circle>
+            <circle cx="19" cy="12" r="1.7"></circle>
+          </svg>
         </button>
       </div>
       <template v-if="!isConceded">
@@ -468,11 +535,9 @@ async function confirmConcede() {
       </div>
       <p class="mt-2 text-xs leading-relaxed text-zinc-500">
         <template v-if="isExited">
-          你按手记主动认输了这份合约，并于 {{ contract.abandonedOn }} 提前退出。财务口径保持冻结，退出当天仍可打卡，次日起不再打卡。
+          已按手记认输，并于 {{ contract.abandonedOn }} 提前退出；财务口径冻结，次日起不再打卡。
         </template>
-        <template v-else>
-          你按手记主动认输了这份合约。财务口径已冻结，打卡继续到周期结束，但不再解锁额度。
-        </template>
+        <template v-else>已按手记认输；财务口径冻结，打卡继续但不再解锁。</template>
       </p>
       <div class="mt-4 grid grid-cols-2 gap-3 text-center">
         <div class="rounded-xl bg-zinc-50 px-3 py-3">
@@ -501,21 +566,10 @@ async function confirmConcede() {
         </div>
       </div>
       <p class="mt-3 text-xs leading-relaxed text-zinc-400">
-        <template v-if="isExited">
-          目标、承诺资料、监督者与延期已冻结；不再需要对账。已退出，次日可开新合约。
-        </template>
-        <template v-else>
-          目标、承诺资料、监督者与延期已冻结；不再需要对账。周期结束后才能开新合约。
-        </template>
+        目标、承诺资料、监督者与延期已冻结；不再需要对账。
+        <template v-if="isExited">次日可开新合约。</template>
+        <template v-else>周期结束后才能开新合约。</template>
       </p>
-      <button
-        v-if="canEarlyExit"
-        type="button"
-        class="mt-3 w-full rounded-xl border border-zinc-300 py-2.5 text-xs font-medium text-zinc-700"
-        @click="askAbandon"
-      >
-        和平退出（提前结束）
-      </button>
     </div>
 
     <div v-if="contract.status === 'abandoned'" class="rounded-xl bg-white px-4 py-3">
@@ -530,19 +584,6 @@ async function confirmConcede() {
       </p>
       <p v-else class="mt-1 text-xs text-zinc-400">最终对账 · 未提交</p>
     </div>
-
-    <LedgerCard
-      :contract="contract"
-      @changed="onLedgerChanged"
-      @concede="askConcede"
-    />
-
-    <PledgeCard
-      :contract-id="contract.id"
-      :pledge="contract.pledge"
-      :editable="isEditable"
-      @saved="(c) => emit('updated', c)"
-    />
 
     <div v-if="showStateBanner" class="rounded-xl bg-white px-4 py-3">
       <div class="flex items-center justify-between gap-3">
@@ -642,7 +683,7 @@ async function confirmConcede() {
         }}
       </button>
       <p v-else-if="isRunning && allChecked" class="mt-3 text-center text-xs text-zinc-400">
-        今天已全部完成，点一下目标可以撤销。
+        今天已全部完成，点目标可撤销。
       </p>
       <p
         v-else-if="contract.status === 'settled'"
@@ -685,48 +726,6 @@ async function confirmConcede() {
       </div>
     </div>
 
-    <div v-if="isEditable" class="rounded-xl bg-white px-4 py-3">
-      <div class="flex items-start justify-between gap-3">
-        <div class="min-w-0">
-          <p class="text-sm font-medium text-zinc-700">严格模式</p>
-          <p class="mt-1 text-xs leading-relaxed text-zinc-400">
-            <template v-if="contract.strict">
-              严格模式不能直接关闭；和平退出会结束合约并通知监督者。
-            </template>
-            <template v-else>
-              开启后，增删目标、改额度会通知监督者；开启后不能直接关闭。
-            </template>
-            <span v-if="!authenticated">登录并分享给好友后，变更才会通知到人。</span>
-          </p>
-        </div>
-        <span v-if="contract.strict && !hasStarted" class="shrink-0 text-xs text-zinc-400">
-          开始后可退出
-        </span>
-        <button
-          v-else
-          type="button"
-          class="shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-30"
-          :class="
-            contract.strict
-              ? 'border border-zinc-200 text-zinc-600'
-              : 'bg-zinc-900 text-white'
-          "
-          :disabled="strictBusy"
-          @click="contract.strict ? askAbandon() : enableStrict()"
-        >
-          {{ strictBusy ? '处理中…' : contract.strict ? '和平退出' : '开启' }}
-        </button>
-      </div>
-      <button
-        v-if="!contract.strict && hasStarted"
-        type="button"
-        class="mt-3 text-xs text-zinc-400 underline underline-offset-2"
-        @click="askAbandon"
-      >
-        和平退出合约
-      </button>
-    </div>
-
     <p v-if="error" class="text-center text-sm text-red-600">{{ error }}</p>
 
     <div>
@@ -745,22 +744,12 @@ async function confirmConcede() {
         </div>
       </div>
       <p v-if="isConceded" class="mt-3 text-xs leading-relaxed text-zinc-400">
-        认输后打卡只记录完成情况，不再解锁额度；判负时的断签损失已冻结。
+        认输后打卡只记录，不再解锁额度。
       </p>
       <p v-else class="mt-3 text-xs leading-relaxed text-zinc-400">
-        每天最多解锁 ¥{{ yuan(dailyQuota) }}，缺哪个目标就少拿它那一份。
-        到目前为止少解锁 ¥{{ yuan(contract.lost) }}。
+        每天最多解锁 ¥{{ yuan(dailyQuota) }}，已少解锁 ¥{{ yuan(contract.lost) }}。
       </p>
     </div>
-
-    <button
-      v-if="contract.status !== 'failed'"
-      class="w-full rounded-xl border border-zinc-300 bg-white py-3.5 text-sm font-medium text-zinc-700 disabled:opacity-40"
-      :disabled="contract.status === 'abandoned' && !finalSettleReady"
-      @click="showSettlement = true"
-    >
-      {{ settlementLabel }}
-    </button>
 
     <button
       v-if="canCreateNew"
@@ -769,29 +758,6 @@ async function confirmConcede() {
     >
       开始新合约
     </button>
-
-    <SharePanel
-      v-if="authenticated"
-      :contract-id="contract.id"
-      :editable="isEditable"
-      :supervisors="contract.supervisors"
-      @open-friends="emit('openFriends')"
-    />
-
-    <template v-if="isEditable">
-      <div v-if="!shareUrl">
-        <button class="w-full text-xs text-zinc-400 underline" @click="invite">
-          生成免登录只读链接
-        </button>
-      </div>
-      <div v-else class="rounded-xl bg-white px-4 py-4">
-        <p class="text-xs text-zinc-500">免登录只读链接，发给愿意监督你的人</p>
-        <p class="mt-2 break-all text-xs text-zinc-700">{{ shareUrl }}</p>
-        <button class="mt-3 text-xs font-medium text-zinc-900 underline" @click="copyShare">
-          {{ shareCopied ? '已复制' : '复制链接' }}
-        </button>
-      </div>
-    </template>
   </section>
 
   <EditContractModal
@@ -800,4 +766,232 @@ async function confirmConcede() {
     @close="showEdit = false"
     @updated="onEdited"
   />
+
+  <SheetModal v-if="showMenu" @close="closeMenu">
+    <template v-if="menuView === 'root'">
+      <div class="p-5">
+        <div class="flex items-start justify-between gap-3">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <h2 class="truncate text-base font-semibold">{{ contract.title }}</h2>
+              <span
+                v-if="contract.strict"
+                class="shrink-0 rounded-full bg-zinc-900 px-2 py-0.5 text-[10px] font-medium text-white"
+              >
+                严格模式
+              </span>
+            </div>
+            <p class="mt-1 text-xs text-zinc-400">
+              {{ contract.startDate }} ~ {{ periodEndDate }} · {{ contract.periodDays }} 天
+            </p>
+            <p class="mt-0.5 text-xs text-zinc-400">
+              总额度 ¥{{ yuan(contract.totalQuota) }} · 初始额度 ¥{{ yuan(contract.initialQuota) }}
+            </p>
+          </div>
+          <button
+            type="button"
+            class="text-xl leading-none text-zinc-400 hover:text-zinc-900"
+            aria-label="关闭"
+            @click="closeMenu"
+          >
+            ×
+          </button>
+        </div>
+
+        <div class="mt-4 divide-y divide-zinc-100 overflow-hidden rounded-2xl bg-white">
+          <button
+            v-if="ledgerVisible"
+            type="button"
+            class="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm text-zinc-800 active:bg-zinc-50"
+            @click="menuView = 'ledger'"
+          >
+            手记
+            <span class="flex shrink-0 items-center gap-1 text-xs text-zinc-400">
+              ¥{{ yuan(contract.ledgerTotal) }}
+              <span class="text-zinc-300">›</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            class="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm text-zinc-800 active:bg-zinc-50"
+            @click="menuView = 'pledge'"
+          >
+            承诺资料
+            <span class="flex shrink-0 items-center gap-1 text-xs text-zinc-400">
+              {{ contract.pledge ? `第 ${contract.pledge.version} 版` : '未填写' }}
+              <span class="text-zinc-300">›</span>
+            </span>
+          </button>
+          <button
+            v-if="authenticated || isEditable"
+            type="button"
+            class="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm text-zinc-800 active:bg-zinc-50"
+            @click="menuView = 'supervisors'"
+          >
+            {{ authenticated ? '监督者' : '只读链接' }}
+            <span class="flex shrink-0 items-center gap-1 text-xs text-zinc-400">
+              <template v-if="authenticated">
+                {{ contract.supervisors.length ? `${contract.supervisors.length} 位` : '未分享' }}
+              </template>
+              <span class="text-zinc-300">›</span>
+            </span>
+          </button>
+          <button
+            v-if="isEditable"
+            type="button"
+            class="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm text-zinc-800 active:bg-zinc-50"
+            @click="onMenuEdit"
+          >
+            编辑规则
+            <span class="text-zinc-300">›</span>
+          </button>
+          <button
+            v-if="isEditable"
+            type="button"
+            class="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm text-zinc-800 active:bg-zinc-50"
+            @click="menuView = 'strict'"
+          >
+            严格模式
+            <span class="flex shrink-0 items-center gap-1 text-xs text-zinc-400">
+              {{ contract.strict ? '已开启' : '未开启' }}
+              <span class="text-zinc-300">›</span>
+            </span>
+          </button>
+          <button
+            v-if="canEarlyExit"
+            type="button"
+            class="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm text-red-600 active:bg-zinc-50"
+            @click="onMenuAbandon"
+          >
+            和平退出（提前结束）
+            <span class="text-zinc-300">›</span>
+          </button>
+          <button
+            v-if="contract.status !== 'failed'"
+            type="button"
+            class="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm text-zinc-800 active:bg-zinc-50 disabled:opacity-40"
+            :disabled="contract.status === 'abandoned' && !finalSettleReady"
+            @click="onMenuSettle"
+          >
+            {{ settlementLabel }}
+            <span class="text-zinc-300">›</span>
+          </button>
+        </div>
+      </div>
+    </template>
+
+    <template v-else>
+      <div
+        class="sticky top-0 z-10 flex items-center gap-3 border-b border-zinc-100 bg-zinc-50/95 px-5 py-4 backdrop-blur"
+      >
+        <button
+          type="button"
+          class="shrink-0 text-sm text-zinc-500 hover:text-zinc-900"
+          @click="menuView = 'root'"
+        >
+          ← 返回
+        </button>
+        <h2 class="min-w-0 flex-1 truncate text-sm font-semibold">{{ menuTitle }}</h2>
+        <button
+          type="button"
+          class="shrink-0 text-xl leading-none text-zinc-400 hover:text-zinc-900"
+          aria-label="关闭"
+          @click="closeMenu"
+        >
+          ×
+        </button>
+      </div>
+
+      <div v-if="menuView === 'ledger'" class="p-5 pt-4">
+        <LedgerCard :contract="contract" @changed="onLedgerChanged" @concede="onMenuConcede" />
+      </div>
+
+      <div v-else-if="menuView === 'pledge'" class="p-5 pt-4">
+        <PledgeCard
+          :contract-id="contract.id"
+          :pledge="contract.pledge"
+          :editable="isEditable"
+          @saved="(c) => emit('updated', c)"
+        />
+      </div>
+
+      <div v-else-if="menuView === 'supervisors'" class="space-y-4 p-5 pt-4">
+        <SharePanel
+          v-if="authenticated"
+          :contract-id="contract.id"
+          :editable="isEditable"
+          :supervisors="contract.supervisors"
+          @open-friends="onMenuOpenFriends"
+        />
+        <div v-if="isEditable" class="rounded-xl bg-white px-4 py-4">
+          <p class="text-sm font-medium text-zinc-700">免登录只读链接</p>
+          <p class="mt-1 text-xs text-zinc-400">发给愿意监督你的人，无需登录即可查看。</p>
+          <button
+            v-if="!shareUrl"
+            type="button"
+            class="mt-3 rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-medium text-zinc-700"
+            @click="invite"
+          >
+            生成只读链接
+          </button>
+          <div v-else class="mt-2">
+            <p class="break-all rounded-lg bg-zinc-50 px-3 py-2 text-xs text-zinc-700">
+              {{ shareUrl }}
+            </p>
+            <button
+              type="button"
+              class="mt-2 text-xs font-medium text-zinc-900 underline underline-offset-2"
+              @click="copyShare"
+            >
+              {{ shareCopied ? '已复制' : '复制链接' }}
+            </button>
+          </div>
+          <p v-if="error" class="mt-2 text-xs text-red-600">{{ error }}</p>
+        </div>
+      </div>
+
+      <div v-else-if="menuView === 'strict'" class="p-5 pt-4">
+        <div class="rounded-xl bg-white px-4 py-4">
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0">
+              <p class="text-sm font-medium text-zinc-700">严格模式</p>
+              <p class="mt-1 text-xs leading-relaxed text-zinc-400">
+                <template v-if="contract.strict">
+                  不能直接关闭；和平退出会结束合约并通知监督者。
+                </template>
+                <template v-else>开启后变更规则会通知监督者，且不能直接关闭。</template>
+                <span v-if="!authenticated">登录并分享给好友后，变更才会通知到人。</span>
+              </p>
+            </div>
+            <span v-if="contract.strict && !hasStarted" class="shrink-0 text-xs text-zinc-400">
+              开始后可退出
+            </span>
+            <button
+              v-else
+              type="button"
+              class="shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-30"
+              :class="
+                contract.strict
+                  ? 'border border-zinc-200 text-zinc-600'
+                  : 'bg-zinc-900 text-white'
+              "
+              :disabled="strictBusy"
+              @click="contract.strict ? onMenuAbandon() : enableStrict()"
+            >
+              {{ strictBusy ? '处理中…' : contract.strict ? '和平退出' : '开启' }}
+            </button>
+          </div>
+          <button
+            v-if="!contract.strict && hasStarted"
+            type="button"
+            class="mt-3 text-xs text-zinc-400 underline underline-offset-2"
+            @click="onMenuAbandon"
+          >
+            和平退出合约
+          </button>
+          <p v-if="error" class="mt-2 text-xs text-red-600">{{ error }}</p>
+        </div>
+      </div>
+    </template>
+  </SheetModal>
 </template>

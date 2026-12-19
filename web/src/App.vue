@@ -587,7 +587,6 @@ onBeforeUnmount(() => {
             v-else
             :contract="current"
             :authenticated="!!me?.authenticated"
-            :budget-info="budget"
             @updated="onUpdated"
             @open-friends="tab = 'friends'"
             @create-new="creating = true"
