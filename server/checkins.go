@@ -8,6 +8,28 @@ import (
 	"time"
 )
 
+// checkinStatusAllowed 判断合约状态是否允许今天打卡。
+func checkinStatusAllowed(status string, abandoned sql.NullTime, today time.Time) (bool, string) {
+	switch status {
+	case "active":
+		return true, ""
+	case "failed":
+		// 认输后仍可继续打卡；若已提前退出，从退出次日起不再允许。
+		if abandoned.Valid && today.After(abandoned.Time) {
+			return false, "合约已提前退出，无法打卡"
+		}
+		return true, ""
+	case "abandoned":
+		// 和平退出的当天仍是最后一天，允许完成或撤销今天的打卡。
+		if !abandoned.Valid || !today.Equal(abandoned.Time) {
+			return false, "合约已结束，无法打卡"
+		}
+		return true, ""
+	default:
+		return false, "合约已结束，无法打卡"
+	}
+}
+
 // activeContractPeriod 确认合约属于当前用户、可打卡，并返回周期。
 func activeContractPeriod(userID, contractID int64) (time.Time, time.Time, int, string, error) {
 	var start time.Time
@@ -26,13 +48,8 @@ func activeContractPeriod(userID, contractID int64) (time.Time, time.Time, int, 
 	}
 	end := start.AddDate(0, 0, days-1)
 	today := todayDate()
-	if status == "abandoned" {
-		// 和平退出的当天仍是最后一天，允许完成或撤销今天的打卡。
-		if !abandoned.Valid || !today.Equal(abandoned.Time) {
-			return start, end, http.StatusConflict, "合约已结束，无法打卡", nil
-		}
-	} else if status != "active" && status != "failed" {
-		return start, end, http.StatusConflict, "合约已结束，无法打卡", nil
+	if ok, msg := checkinStatusAllowed(status, abandoned, today); !ok {
+		return start, end, http.StatusConflict, msg, nil
 	}
 	if today.Before(start) {
 		return start, end, http.StatusBadRequest, "合约还没开始", nil

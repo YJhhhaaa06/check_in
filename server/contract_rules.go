@@ -20,6 +20,7 @@ type contractRule struct {
 	Status        string
 	Strict        bool
 	ExtendedUntil sql.NullTime
+	AbandonedOn   sql.NullTime
 }
 
 func loadContractRule(userID, contractID int64) (*contractRule, error) {
@@ -27,11 +28,11 @@ func loadContractRule(userID, contractID int64) (*contractRule, error) {
 	var strict int
 	err := db.QueryRow(
 		`SELECT id, user_id, title, initial_quota, period_days, start_date,
-		        status, strict, extended_due_date
+		        status, strict, extended_due_date, abandoned_on
 		   FROM contracts WHERE id = ? AND user_id = ?`, contractID, userID,
 	).Scan(
 		&c.ID, &c.UserID, &c.Title, &c.InitialQuota, &c.PeriodDays,
-		&c.StartDate, &c.Status, &strict, &c.ExtendedUntil,
+		&c.StartDate, &c.Status, &strict, &c.ExtendedUntil, &c.AbandonedOn,
 	)
 	if err != nil {
 		return nil, err
@@ -510,6 +511,7 @@ func handleSetStrict(w http.ResponseWriter, r *http.Request) {
 
 // handleAbandon 和平退出：今天仍是最后一天，明天起终止，不能恢复。
 // 通知监督者但不推送承诺资料；历史记录与已解锁额度原样保留。
+// 已认输合约只写提前退出标记（abandoned_on），保持 failed 与冻结快照，不通知监督者。
 func handleAbandon(w http.ResponseWriter, r *http.Request) {
 	me := currentUser(r)
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -539,7 +541,11 @@ func handleAbandon(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "读取合约失败")
 		return
 	}
-	if cur.Status != "active" {
+	if cur.Status == "abandoned" || (cur.Status == "failed" && cur.AbandonedOn.Valid) {
+		writeError(w, http.StatusConflict, "合约已退出")
+		return
+	}
+	if cur.Status != "active" && cur.Status != "failed" {
 		writeError(w, http.StatusConflict, "合约已结束，不能和平退出")
 		return
 	}
@@ -549,7 +555,34 @@ func handleAbandon(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if today.After(cur.end()) {
-		writeError(w, http.StatusConflict, "合约周期已结束，请提交对账")
+		if cur.Status == "failed" {
+			writeError(w, http.StatusConflict, "合约周期已结束，无需退出")
+		} else {
+			writeError(w, http.StatusConflict, "合约周期已结束，请提交对账")
+		}
+		return
+	}
+
+	if cur.Status == "failed" {
+		res, err := db.Exec(
+			`UPDATE contracts SET abandoned_on = ?
+			  WHERE id = ? AND user_id = ? AND status = 'failed' AND abandoned_on IS NULL`,
+			today.Format("2006-01-02"), id, me,
+		)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "退出失败")
+			return
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			writeError(w, http.StatusConflict, "合约状态已变化，请刷新后重试")
+			return
+		}
+		detail := "认输后提前退出合约"
+		if reason != "" {
+			detail += "，原因：" + reason
+		}
+		insertContractEvent(id, "exited", "exited", detail)
+		writeContractView(w, me, id)
 		return
 	}
 

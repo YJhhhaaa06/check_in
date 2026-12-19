@@ -77,7 +77,7 @@ CREATE TABLE IF NOT EXISTS contracts (
   status         VARCHAR(16)     NOT NULL DEFAULT 'active' COMMENT 'active/settled/abandoned/failed/archived',
   strict             TINYINT(1)  NOT NULL DEFAULT 0 COMMENT '1=严格模式，规则变更会通知监督者',
   extended_due_date  DATE        NULL COMMENT '一次延期后的提交截止日',
-  abandoned_on       DATE        NULL COMMENT '和平退出日；非空表示合约提前结束',
+  abandoned_on       DATE        NULL COMMENT '和平退出日或认输后提前退出日；非空表示合约提前结束',
   failed_on          DATE        NULL COMMENT '主动认输日；非空表示已认输',
   failed_spent       BIGINT      NULL COMMENT '认输时的手记支出，单位分',
   failed_unlocked    BIGINT      NULL COMMENT '认输时的已解锁额度，单位分',
@@ -107,7 +107,7 @@ CREATE TABLE IF NOT EXISTS contract_goals (
 CREATE TABLE IF NOT EXISTS contract_events (
   id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   contract_id BIGINT UNSIGNED NOT NULL,
-  type        VARCHAR(32)     NOT NULL COMMENT 'due/overdue/missing/defaulted/rule_changed/strict_on/strict_exit/abandoned/failed/extension_used',
+  type        VARCHAR(32)     NOT NULL COMMENT 'due/overdue/missing/defaulted/rule_changed/strict_on/strict_exit/abandoned/failed/exited/extension_used',
   dedupe_key  VARCHAR(64)     NULL COMMENT '里程碑去重键；规则变更留空可多条',
   detail      VARCHAR(512)    NOT NULL DEFAULT '',
   created_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
