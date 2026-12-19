@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api, type BudgetInfo } from '../api'
 import { yuan } from '../lib/money'
+import { lockScroll, unlockScroll } from '../lib/scroll'
 
 const props = defineProps<{ budget: BudgetInfo | null }>()
 const emit = defineEmits<{ close: []; saved: [BudgetInfo] }>()
@@ -22,13 +23,13 @@ function onKey(e: KeyboardEvent) {
 }
 
 onMounted(() => {
-  document.body.style.overflow = 'hidden'
+  lockScroll()
   window.addEventListener('keydown', onKey)
   input.value?.focus()
 })
 
 onBeforeUnmount(() => {
-  document.body.style.overflow = ''
+  unlockScroll()
   window.removeEventListener('keydown', onKey)
 })
 

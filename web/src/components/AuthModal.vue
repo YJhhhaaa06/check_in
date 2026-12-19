@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, type Me } from '../api'
+import { lockScroll, unlockScroll } from '../lib/scroll'
 
 type Mode = 'login' | 'register' | 'password'
 
@@ -43,13 +44,13 @@ function onKey(e: KeyboardEvent) {
 }
 
 onMounted(() => {
-  document.body.style.overflow = 'hidden'
+  lockScroll()
   window.addEventListener('keydown', onKey)
   accountInput.value?.focus()
 })
 
 onBeforeUnmount(() => {
-  document.body.style.overflow = ''
+  unlockScroll()
   window.removeEventListener('keydown', onKey)
 })
 

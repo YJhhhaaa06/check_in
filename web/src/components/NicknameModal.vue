@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { api } from '../api'
+import { lockScroll, unlockScroll } from '../lib/scroll'
 
 const props = defineProps<{ currentName: string }>()
 const emit = defineEmits<{ close: []; saved: [name: string] }>()
@@ -15,14 +16,14 @@ function onKey(e: KeyboardEvent) {
 }
 
 onMounted(() => {
-  document.body.style.overflow = 'hidden'
+  lockScroll()
   window.addEventListener('keydown', onKey)
   inputRef.value?.focus()
   inputRef.value?.select()
 })
 
 onBeforeUnmount(() => {
-  document.body.style.overflow = ''
+  unlockScroll()
   window.removeEventListener('keydown', onKey)
 })
 

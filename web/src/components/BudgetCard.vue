@@ -24,7 +24,7 @@ const emit = defineEmits<{ edit: [] }>()
           </p>
         </template>
         <p v-else class="mt-1 text-xs leading-relaxed text-zinc-500">
-          先设一个月度上限。合约在每个自然月发出的额度，加起来不会超过它。
+          设置每月可花上限后才能创建合约。
         </p>
       </div>
       <button

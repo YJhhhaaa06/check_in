@@ -14,7 +14,6 @@ import {
 } from './api'
 import { stateLabel, stateTone } from './lib/state'
 import AuthModal from './components/AuthModal.vue'
-import BudgetCard from './components/BudgetCard.vue'
 import BudgetModal from './components/BudgetModal.vue'
 import ChatThreadView from './components/ChatThreadView.vue'
 import ChatsView from './components/ChatsView.vue'
@@ -27,6 +26,7 @@ import MessageThreadView from './components/MessageThreadView.vue'
 import NicknameModal from './components/NicknameModal.vue'
 import SupervisedList from './components/SupervisedList.vue'
 import SuperviseView from './components/SuperviseView.vue'
+import UserMenu from './components/UserMenu.vue'
 
 // 没有路由库：/s/{token} 是监督者只读页，/f/{token} 是好友邀请页，其余走主流程
 const shareMatch = window.location.pathname.match(/^\/s\/([^/]+)$/)
@@ -62,6 +62,7 @@ let eventReconnectTimer: ReturnType<typeof setTimeout> | null = null
 let eventReconnectDelay = 3000
 const showBudget = ref(false)
 const showNickname = ref(false)
+const showUserMenu = ref(false)
 const creating = ref(false)
 const loading = ref(true)
 const error = ref('')
@@ -340,6 +341,26 @@ function onNicknameSaved(name: string) {
   showNickname.value = false
 }
 
+function openBudgetFromMenu() {
+  showUserMenu.value = false
+  showBudget.value = true
+}
+
+function openNicknameFromMenu() {
+  showUserMenu.value = false
+  showNickname.value = true
+}
+
+function openPasswordFromMenu() {
+  showUserMenu.value = false
+  authMode.value = 'password'
+}
+
+function logoutFromMenu() {
+  showUserMenu.value = false
+  void logout()
+}
+
 function openContract(id: number) {
   notificationsOpen.value = false
   const own = contracts.value.find((c) => c.id === id)
@@ -369,6 +390,7 @@ function onAuthDone(user: Me) {
   creating.value = false
   showBudget.value = false
   showNickname.value = false
+  showUserMenu.value = false
   if (user.authenticated) connectEvents()
   void load()
 }
@@ -391,6 +413,7 @@ async function logout() {
     creating.value = false
     showBudget.value = false
     showNickname.value = false
+    showUserMenu.value = false
     await load()
   } catch (e) {
     error.value = (e as Error).message
@@ -419,79 +442,67 @@ onBeforeUnmount(() => {
   />
   <div v-else class="min-h-screen bg-zinc-50 text-zinc-900">
     <div class="mx-auto max-w-md px-5 pb-20 pt-10">
-      <header class="mb-8">
-        <div class="flex items-start justify-between gap-4">
-          <div>
-            <h1 class="text-lg font-semibold tracking-tight">打卡</h1>
-            <p class="mt-1 text-sm text-zinc-500">你的自律，是你消费的许可证</p>
-          </div>
-          <button
-            v-if="me && me.authenticated"
-            ref="envelopeEl"
-            type="button"
-            class="relative shrink-0 rounded-full border border-zinc-300 bg-white p-2 text-zinc-600 transition hover:border-zinc-900 hover:text-zinc-900"
-            aria-label="通知"
-            @click="openNotifications"
-          >
-            <svg
-              class="h-5 w-5"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              aria-hidden="true"
+      <header class="mb-6 flex items-center justify-between gap-4">
+        <h1 class="text-lg font-semibold tracking-tight">打卡</h1>
+        <div class="flex shrink-0 items-center gap-2">
+          <template v-if="me && me.authenticated">
+            <button
+              ref="envelopeEl"
+              type="button"
+              class="relative rounded-full border border-zinc-300 bg-white p-2 text-zinc-600 transition hover:border-zinc-900 hover:text-zinc-900"
+              aria-label="通知"
+              @click="openNotifications"
             >
-              <rect x="3" y="5" width="18" height="14" rx="2"></rect>
-              <path d="m3 7 9 6 9-6"></path>
-            </svg>
-            <span
-              v-if="unreadThreads > 0"
-              class="absolute -right-1.5 -top-1.5 min-w-[16px] rounded-full px-1 py-0.5 text-center text-[10px] leading-none text-white"
-              :class="criticalUnread > 0 ? 'bg-red-600' : 'bg-zinc-500'"
+              <svg
+                class="h-5 w-5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                aria-hidden="true"
+              >
+                <rect x="3" y="5" width="18" height="14" rx="2"></rect>
+                <path d="m3 7 9 6 9-6"></path>
+              </svg>
+              <span
+                v-if="unreadThreads > 0"
+                class="absolute -right-1.5 -top-1.5 min-w-[16px] rounded-full px-1 py-0.5 text-center text-[10px] leading-none text-white"
+                :class="criticalUnread > 0 ? 'bg-red-600' : 'bg-zinc-500'"
+              >
+                {{ unreadThreads > 99 ? '99+' : unreadThreads }}
+              </span>
+            </button>
+            <button
+              type="button"
+              class="rounded-full border border-zinc-300 bg-white p-2 text-zinc-600 transition hover:border-zinc-900 hover:text-zinc-900"
+              aria-label="账号与设置"
+              @click="showUserMenu = true"
             >
-              {{ unreadThreads > 99 ? '99+' : unreadThreads }}
-            </span>
-          </button>
+              <svg
+                class="h-5 w-5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="3"></circle>
+                <path
+                  d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
+                ></path>
+              </svg>
+            </button>
+          </template>
           <button
             v-else-if="me && !me.authenticated"
             type="button"
-            class="shrink-0 rounded-full border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 transition hover:border-zinc-900"
+            class="rounded-full border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 transition hover:border-zinc-900"
             @click="authMode = 'login'"
           >
             登录 / 注册
           </button>
-        </div>
-        <div
-          v-if="me && me.authenticated"
-          class="mt-4 flex items-center justify-between gap-3 border-t border-zinc-200 pt-3"
-        >
-          <div class="min-w-0">
-            <p class="truncate text-xs font-medium text-zinc-600">{{ me.name || me.account }}</p>
-            <p class="truncate text-[11px] text-zinc-400" :title="me.account">{{ me.account }}</p>
-          </div>
-          <div class="flex shrink-0 items-center gap-3">
-            <button
-              type="button"
-              class="text-xs text-zinc-500 underline underline-offset-2 hover:text-zinc-900"
-              @click="showNickname = true"
-            >
-              修改昵称
-            </button>
-            <button
-              type="button"
-              class="text-xs text-zinc-500 underline underline-offset-2 hover:text-zinc-900"
-              @click="authMode = 'password'"
-            >
-              修改密码
-            </button>
-            <button
-              type="button"
-              class="text-xs text-zinc-500 underline underline-offset-2 hover:text-zinc-900"
-              @click="logout"
-            >
-              退出
-            </button>
-          </div>
         </div>
       </header>
 
@@ -557,8 +568,6 @@ onBeforeUnmount(() => {
         <p v-else-if="error" class="text-sm text-red-600">{{ error }}</p>
 
         <div v-else class="space-y-5">
-          <BudgetCard :budget="budget" @edit="showBudget = true" />
-
           <template v-if="creating || !current">
             <ContractForm
               :budget-info="budget"
@@ -660,6 +669,17 @@ onBeforeUnmount(() => {
         <MessagesView v-else :threads="threads" @open="openThread" />
       </div>
     </div>
+
+    <UserMenu
+      v-if="showUserMenu && me?.authenticated"
+      :me="me"
+      :budget="budget"
+      @close="showUserMenu = false"
+      @edit-budget="openBudgetFromMenu"
+      @nickname="openNicknameFromMenu"
+      @password="openPasswordFromMenu"
+      @logout="logoutFromMenu"
+    />
 
     <BudgetModal
       v-if="showBudget"
