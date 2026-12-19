@@ -38,7 +38,7 @@
 | GET | `/api/notifications/{id}/pledge-image` | 通知附带的承诺图片，按通知收件人鉴权 |
 | GET | `/api/contracts` | 我的合约，按起始日倒序；不含 archived |
 | POST | `/api/contracts` | 创建合约（合约名 / 初始额度 / 周期 / 起始日 / 严格 / 目标列表） |
-| GET | `/api/contracts/{id}` | 合约详情（目标、日历、额度、提交状态、当前监督者 `supervisors`） |
+| GET | `/api/contracts/{id}` | 合约详情（目标、日历、额度、提交状态、当前监督者 `supervisors`、互相监督关系 `mutual`） |
 | PATCH | `/api/contracts/{id}` | 只改合约名 |
 | PUT | `/api/contracts/{id}/pledge` | 承诺资料存一版（multipart：`text` / `image` / `removeImage`），返回合约详情 |
 | GET | `/api/contracts/{id}/pledge/image` | 承诺图片，所有者或已分享监督者；`?version=` 取旧版 |
@@ -61,8 +61,8 @@
 | GET | `/api/contracts/{id}/shares` | 好友及分享状态，仅所有者 |
 | POST | `/api/contracts/{id}/shares` | 分享给某个好友 |
 | DELETE | `/api/contracts/{id}/shares/{userId}` | 撤销分享 |
-| GET | `/api/supervised` | 我监督的合约列表（含有效互相监督伙伴的合约） |
-| GET | `/api/supervised/{id}` | 监督详情，只读（含互相监督伙伴） |
+| GET | `/api/supervised` | 我监督的合约列表（含有效互相监督伙伴的合约；带 `mutual` / `pendingApprovals`） |
+| GET | `/api/supervised/{id}` | 监督详情，只读（含互相监督伙伴；带 `mutual` / `pendingApprovals` / `dayGoals`） |
 | GET | `/api/mutual` | 当前互相监督关系、待处理邀请、伙伴信息、待我审批数 |
 | POST | `/api/mutual/invites` | 发起互相监督邀请（`{friendId}`） |
 | POST | `/api/mutual/invites/{id}/accept` | 接受邀请，次日生效 |
@@ -152,7 +152,7 @@
 - `GET /api/mutual/pending` → `{groups:[{contractId, contractTitle, owner:{id,account,name}, date, lastConfirmDate, items:[{id, goalKey, goalName, quota, resubmitCount, submittedAt}]}], total}`。
 - `POST /api/mutual/checkins/decisions` `{items:[{id, decision:"approved"|"rejected"}]}` → `{ok:true, approved, rejected}`；仅 `approver_id = 当前用户` 且 `pending` 且未过 D+2 可操作；批量事务处理，任一不满足整批失败。
 - 正式对账/认输不因 `pending` 阻塞，按当前已确认计算；进入 `settled` / `failed` 或最终对账时剩余 `pending` 关闭为 `expired`。
-- 合约视图新增 `todayPending`、`pendingCount`、`mutual`（`{id,status,partner,effectiveFrom,effectiveTo}`）、目标 `todayStatus`、日历格 `pending`；监督视图新增 `todayPending`、`mutual`、`pendingApprovals`。
+- 合约视图新增 `todayPending`、`pendingCount`、`mutual`（`{id,status,partner,effectiveFrom,effectiveTo}`）、目标 `todayStatus`、日历格 `pending`；监督视图新增 `todayPending`、`mutual`、`pendingApprovals` 与 `dayGoals`（`[{date, goals:[{key,name,quota,status,checkinId?,resubmitCount?,canDecide?}]}]`，`status` 为 `approved/pending/rejected/expired/missed/todo/future`，`canDecide` 仅审批人且未过 D+2 时为 true）；`GET /api/contracts/{id}/shares` 的条目带 `mutual` 标记；`GET /api/supervised` 列表条目带 `mutual` 与 `pendingApprovals`。
 - 通知类型：`mutual_invited/accepted/declined/cancelled/ended`、`checkin_pending`、`checkin_pending_reminder`、`checkin_reviewed`、`checkin_expired`；走通知中心，无 SSE。
 
 ## 预对账

@@ -74,6 +74,7 @@
 视图新增字段：
 - 合约视图：`todayPending`、`pendingCount`、`mutual`（当前/今日仍有效关系）、目标 `todayStatus`、日历格 `pending`。
 - 监督视图：`todayPending`、`mutual`、`pendingApprovals`，并复用目标状态与日历 `pending`。
+- 监督视图 `dayGoals`：按日历逐日展开目标与审批状态（`{date, goals:[{key, name, quota, status, checkinId?, resubmitCount?, canDecide?}]}`），`status` 取 `approved / pending / rejected / expired / missed / todo / future`；`canDecide` 仅当查看者是审批人且未过 D+2 时为 true，此时返回 `checkinId`。
 
 ## 六、通知
 
@@ -127,10 +128,15 @@
 | `server/shares.go`、`server/pledges.go` | 互监伙伴只读访问、监督列表与承诺图片鉴权 |
 | `server/settlement.go`、`server/fail.go`、`server/contract_rules.go`、`server/friends.go` | 对账/认输/退出/解除好友联动 |
 | `server/schema.sql`、`server/db.go` | `mutual_supervisions` 表与 `checkins` 审批字段迁移 |
+| `web/src/api.ts` | 互相监督类型与接口封装 |
+| `web/src/components/MutualPanel.vue` | 合约页三点菜单内的互相监督面板：邀请/接受/拒绝/取消/解除、关系与待审批入口 |
+| `web/src/components/ContractDetail.vue` | 合约主页待确认/已驳回/已失效目标状态、互监提示与日历待确认样式 |
+| `web/src/components/SuperviseView.vue` | 我监督的详情页：日历切换日期、按日目标状态、同意/驳回与全部同意 |
+| `web/src/components/SupervisedList.vue` | 我监督的列表：互相监督与待审批数量标签 |
 
 ## 十、边界与已知限制
 
-- 前端尚未接入互相监督入口、待审批列表与状态展示；后端接口与视图字段已就绪。
+- 审批入口在「我监督的」详情页：列表与合约页互相监督面板展示待审批数量并可跳转，但暂无跨合约的集中待审批页，通知中心也不提供直接审批按钮。
 - 审批通知走通知中心，不是实时推送。
 - 应用不做证据上传、审批理由或聊天内审批。
 - 审批窗口固定为打卡日 D、D+1、D+2，不可配置。
