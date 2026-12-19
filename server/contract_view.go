@@ -43,26 +43,58 @@ type goalView struct {
 	EndsToday    bool   `json:"endsToday"`              // 今天仍需完成，明天起不再要求
 }
 
+type supervisorView struct {
+	ID      int64  `json:"id"`
+	Account string `json:"account"`
+	Name    string `json:"name"`
+}
+
 type contractView struct {
 	contractRow
-	TotalQuota     int64       `json:"totalQuota"`  // B，分
-	DailyUnlock    int64       `json:"dailyUnlock"` // 今天的每日解锁，分
-	Unlocked       int64       `json:"unlocked"`    // 分
-	Cap            int64       `json:"cap"`         // 分，等于 TotalQuota
-	Lost           int64       `json:"lost"`        // 分
-	Earned         int64       `json:"earned"`      // 分，已过完整天数赚到
-	Possible       int64       `json:"possible"`    // 分，同期应赚到
-	CompletionRate int         `json:"completionRate"`
-	FullDays       int         `json:"fullDays"`
-	Elapsed        int         `json:"elapsed"`
-	FinishedDays   int         `json:"finishedDays"`
-	TodayEarned    int64       `json:"todayEarned"`
-	TodayPossible  int64       `json:"todayPossible"`
-	LedgerTotal    int64       `json:"ledgerTotal"`  // 手记支出合计，分；只对所有者展示
-	FinalCeiling   int64       `json:"finalCeiling"` // 最终可解锁上限 B − 断签损失
-	Goals          []goalView  `json:"goals"`
-	Calendar       []dayCell   `json:"calendar"`
-	Pledge         *pledgeView `json:"pledge,omitempty"`
+	TotalQuota     int64            `json:"totalQuota"`  // B，分
+	DailyUnlock    int64            `json:"dailyUnlock"` // 今天的每日解锁，分
+	Unlocked       int64            `json:"unlocked"`    // 分
+	Cap            int64            `json:"cap"`         // 分，等于 TotalQuota
+	Lost           int64            `json:"lost"`        // 分
+	Earned         int64            `json:"earned"`      // 分，已过完整天数赚到
+	Possible       int64            `json:"possible"`    // 分，同期应赚到
+	CompletionRate int              `json:"completionRate"`
+	FullDays       int              `json:"fullDays"`
+	Elapsed        int              `json:"elapsed"`
+	FinishedDays   int              `json:"finishedDays"`
+	TodayEarned    int64            `json:"todayEarned"`
+	TodayPossible  int64            `json:"todayPossible"`
+	LedgerTotal    int64            `json:"ledgerTotal"`  // 手记支出合计，分；只对所有者展示
+	FinalCeiling   int64            `json:"finalCeiling"` // 最终可解锁上限 B − 断签损失
+	Goals          []goalView       `json:"goals"`
+	Calendar       []dayCell        `json:"calendar"`
+	Pledge         *pledgeView      `json:"pledge,omitempty"`
+	Supervisors    []supervisorView `json:"supervisors"` // 当前监督者名单，只对所有者展示
+}
+
+// loadContractSupervisors 读取合约当前的监督者，按分享先后排序；不依赖好友关系是否仍存在。
+func loadContractSupervisors(contractID int64) ([]supervisorView, error) {
+	rows, err := db.Query(
+		`SELECT cs.user_id, COALESCE(u.account, ''), COALESCE(u.name, '')
+		   FROM contract_shares cs
+		   LEFT JOIN users u ON u.id = cs.user_id
+		  WHERE cs.contract_id = ?
+		  ORDER BY cs.id`, contractID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]supervisorView, 0)
+	for rows.Next() {
+		var v supervisorView
+		if err := rows.Scan(&v.ID, &v.Account, &v.Name); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
 }
 
 // buildGoalViews 汇总每个目标今天与明天的状态。按 goal_key 去重，只展示今天或明天仍生效的目标。
@@ -224,6 +256,10 @@ func loadContractView(userID, contractID int64) (*contractView, error) {
 	if err != nil {
 		return nil, err
 	}
+	supervisors, err := loadContractSupervisors(contractID)
+	if err != nil {
+		return nil, err
+	}
 
 	return &contractView{
 		contractRow:    c,
@@ -245,5 +281,6 @@ func loadContractView(userID, contractID int64) (*contractView, error) {
 		Pledge:         pledgeViewOf(pledge),
 		Goals:          list,
 		Calendar:       st.Calendar,
+		Supervisors:    supervisors,
 	}, nil
 }
