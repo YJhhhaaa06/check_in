@@ -303,6 +303,7 @@ func handleRemoveFriend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	today := todayDate()
 	tx, err := db.Begin()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "解除好友失败")
@@ -325,9 +326,90 @@ func handleRemoveFriend(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "解除好友失败")
 		return
 	}
+
+	// 解除好友会自动解除双方的互相监督关系（次日生效），并通知对方。
+	type mutualNotice struct {
+		kind             string
+		endedTitle       string
+		friendContractID int64
+		effectiveTo      time.Time
+	}
+	notices := make([]mutualNotice, 0)
+	rows, err := tx.Query(
+		`SELECT `+mutualSelect+` FROM mutual_supervisions
+		  WHERE ((user_a_id = ? AND user_b_id = ?) OR (user_a_id = ? AND user_b_id = ?))
+		    AND status IN (?, ?) FOR UPDATE`,
+		me, friendID, friendID, me, mutualStatusPending, mutualStatusActive,
+	)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "解除好友失败")
+		return
+	}
+	rels := make([]*mutualRelation, 0)
+	for rows.Next() {
+		rel, err := scanMutualRelation(rows)
+		if err != nil {
+			rows.Close()
+			writeError(w, http.StatusInternalServerError, "解除好友失败")
+			return
+		}
+		rels = append(rels, rel)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		writeError(w, http.StatusInternalServerError, "解除好友失败")
+		return
+	}
+	rows.Close()
+	for _, rel := range rels {
+		myContractID := rel.contractForUser(me)
+		friendContractID := rel.contractForUser(friendID)
+		title := ""
+		if c, err := loadMutualContractInfo(tx, myContractID); err == nil {
+			title = c.Title
+		}
+		if rel.Status == mutualStatusPending {
+			if _, err := tx.Exec(
+				`UPDATE mutual_supervisions
+				    SET status = ?, ended_at = CURRENT_TIMESTAMP, ended_by = ?, end_reason = ?
+				  WHERE id = ? AND status = ?`,
+				mutualStatusCancelled, me, mutualReasonUnfriend, rel.ID, mutualStatusPending,
+			); err != nil {
+				writeError(w, http.StatusInternalServerError, "解除好友失败")
+				return
+			}
+			notices = append(notices, mutualNotice{
+				kind: "cancelled", endedTitle: title, friendContractID: friendContractID, effectiveTo: today,
+			})
+			continue
+		}
+		if _, err := tx.Exec(
+			`UPDATE mutual_supervisions
+			    SET status = ?, effective_to = ?, ended_at = CURRENT_TIMESTAMP, ended_by = ?, end_reason = ?
+			  WHERE id = ? AND status = ?`,
+			mutualStatusEnded, today.Format("2006-01-02"), me, mutualReasonUnfriend, rel.ID, mutualStatusActive,
+		); err != nil {
+			writeError(w, http.StatusInternalServerError, "解除好友失败")
+			return
+		}
+		notices = append(notices, mutualNotice{
+			kind: "ended", endedTitle: title, friendContractID: friendContractID, effectiveTo: today,
+		})
+	}
 	if err := tx.Commit(); err != nil {
 		writeError(w, http.StatusInternalServerError, "解除好友失败")
 		return
+	}
+
+	account := currentAuth(r).Account
+	for _, n := range notices {
+		if n.kind == "ended" {
+			notifyMutualEnded(friendID, me, n.friendContractID, account, n.endedTitle,
+				mutualReasonUnfriend, n.effectiveTo, today)
+		} else {
+			createNotification(friendID, "mutual_cancelled", severityInfo, me, n.friendContractID,
+				fmt.Sprintf("%s 解除了好友关系，互相监督邀请已取消。", actorText(account)))
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

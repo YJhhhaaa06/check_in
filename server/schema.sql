@@ -127,16 +127,47 @@ CREATE TABLE IF NOT EXISTS contract_shares (
   KEY idx_user (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- 互相监督关系：两个严格模式合约的一对一审批协议；每合约同一时间最多一个 pending/active 关系
+CREATE TABLE IF NOT EXISTS mutual_supervisions (
+  id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  contract_a_id  BIGINT UNSIGNED NOT NULL,
+  contract_b_id  BIGINT UNSIGNED NOT NULL,
+  user_a_id      BIGINT UNSIGNED NOT NULL,
+  user_b_id      BIGINT UNSIGNED NOT NULL,
+  status         VARCHAR(16)     NOT NULL DEFAULT 'pending' COMMENT 'pending/active/ended/declined/cancelled',
+  invited_by     BIGINT UNSIGNED NOT NULL COMMENT '发起邀请的用户 ID',
+  effective_from DATE            NULL COMMENT '开始需要审批的日期（接受次日）',
+  effective_to   DATE            NULL COMMENT '最后需要审批的日期（解除/结束当天）；NULL 表示仍有效',
+  created_at     DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  accepted_at    DATETIME        NULL,
+  ended_at       DATETIME        NULL,
+  ended_by       BIGINT UNSIGNED NULL,
+  end_reason     VARCHAR(32)     NOT NULL DEFAULT '',
+  PRIMARY KEY (id),
+  KEY idx_contract_a (contract_a_id, status),
+  KEY idx_contract_b (contract_b_id, status),
+  KEY idx_user_a (user_a_id, status),
+  KEY idx_user_b (user_b_id, status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 -- 打卡：逐目标记录，quota 是打卡当时的额度快照，避免改额度后追溯历史
 CREATE TABLE IF NOT EXISTS checkins (
-  id           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  contract_id  BIGINT UNSIGNED NOT NULL,
-  goal_key     CHAR(12)        NOT NULL,
-  checkin_date DATE            NOT NULL,
-  quota        BIGINT          NOT NULL COMMENT '打卡当时的每日额度，单位分',
-  created_at   DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  id               BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  contract_id      BIGINT UNSIGNED NOT NULL,
+  goal_key         CHAR(12)        NOT NULL,
+  checkin_date     DATE            NOT NULL,
+  quota            BIGINT          NOT NULL COMMENT '打卡当时的每日额度，单位分',
+  status           VARCHAR(16)     NOT NULL DEFAULT 'approved' COMMENT 'approved/pending/rejected/expired',
+  approver_id      BIGINT UNSIGNED NULL COMMENT '待确认时的审批人；关系结束后仍按此鉴权',
+  submitted_at     DATETIME        NULL COMMENT '最近一次提交时间（UTC）',
+  decided_at       DATETIME        NULL COMMENT '最近一次审批决定时间（UTC）',
+  decided_by       BIGINT UNSIGNED NULL,
+  resubmit_count   INT             NOT NULL DEFAULT 0 COMMENT '被拒绝后重新提交的次数',
+  reminder_sent_at DATETIME        NULL COMMENT '最后确认日提醒发送时间（UTC）',
+  created_at       DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
-  UNIQUE KEY uk_contract_goal_date (contract_id, goal_key, checkin_date)
+  UNIQUE KEY uk_contract_goal_date (contract_id, goal_key, checkin_date),
+  KEY idx_approver_status (approver_id, status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- 手记：只记每日支出总额，仅所有者可见；只做反馈，不作为违约判据

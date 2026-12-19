@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -582,6 +583,9 @@ func handleAbandon(w http.ResponseWriter, r *http.Request) {
 			detail += "，原因：" + reason
 		}
 		insertContractEvent(id, "exited", "exited", detail)
+		if err := endMutualPairsForContract(id, today, mutualReasonFailed); err != nil {
+			log.Printf("结束互相监督关系失败: %v", err)
+		}
 		writeContractView(w, me, id)
 		return
 	}
@@ -607,6 +611,9 @@ func handleAbandon(w http.ResponseWriter, r *http.Request) {
 	body := fmt.Sprintf("%s 和平退出了合约「%s」，原因：%s。合约将于今天结束后终止，历史记录保留；承诺资料不会推送。",
 		actorText(currentAuth(r).Account), cur.Title, reason)
 	notifyContractSupervisors(id, me, "contract_abandoned", severityCritical, body, 0)
+	if err := endMutualPairsForContract(id, today, mutualReasonAbandoned); err != nil {
+		log.Printf("结束互相监督关系失败: %v", err)
+	}
 
 	writeContractView(w, me, id)
 }

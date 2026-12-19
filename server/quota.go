@@ -50,6 +50,7 @@ type dayCheckins map[string]int64
 type dayCell struct {
 	Date     string `json:"date"`
 	Earned   int64  `json:"earned"`
+	Pending  int64  `json:"pending,omitempty"`
 	Possible int64  `json:"possible"`
 	IsToday  bool   `json:"isToday"`
 	IsFuture bool   `json:"isFuture"`
@@ -262,10 +263,13 @@ func loadGoals(contractID int64) ([]goalVersion, error) {
 	return out, rows.Err()
 }
 
+// loadCheckins 只返回已生效（approved）的打卡，供额度统计使用；
+// pending / rejected / expired 不计入已解锁与完成率。
 func loadCheckins(contractID int64) (map[string]dayCheckins, error) {
 	out := make(map[string]dayCheckins)
 	rows, err := db.Query(
-		"SELECT goal_key, checkin_date, quota FROM checkins WHERE contract_id = ?", contractID,
+		"SELECT goal_key, checkin_date, quota FROM checkins WHERE contract_id = ? AND status = ?",
+		contractID, checkinApproved,
 	)
 	if err != nil {
 		return nil, err

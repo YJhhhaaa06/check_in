@@ -114,6 +114,44 @@ func migrate() error {
 		"ALTER TABLE contracts ADD COLUMN failed_ceiling BIGINT NULL AFTER failed_total_quota"); err != nil {
 		return err
 	}
+	if err := ensureColumn("checkins", "status",
+		"ALTER TABLE checkins ADD COLUMN status VARCHAR(16) NOT NULL DEFAULT 'approved' "+
+			"COMMENT 'approved/pending/rejected/expired' AFTER quota"); err != nil {
+		return err
+	}
+	if err := ensureColumn("checkins", "approver_id",
+		"ALTER TABLE checkins ADD COLUMN approver_id BIGINT UNSIGNED NULL "+
+			"COMMENT '待确认时的审批人；关系结束后仍按此鉴权' AFTER status"); err != nil {
+		return err
+	}
+	if err := ensureColumn("checkins", "submitted_at",
+		"ALTER TABLE checkins ADD COLUMN submitted_at DATETIME NULL "+
+			"COMMENT '最近一次提交时间（UTC）' AFTER approver_id"); err != nil {
+		return err
+	}
+	if err := ensureColumn("checkins", "decided_at",
+		"ALTER TABLE checkins ADD COLUMN decided_at DATETIME NULL "+
+			"COMMENT '最近一次审批决定时间（UTC）' AFTER submitted_at"); err != nil {
+		return err
+	}
+	if err := ensureColumn("checkins", "decided_by",
+		"ALTER TABLE checkins ADD COLUMN decided_by BIGINT UNSIGNED NULL AFTER decided_at"); err != nil {
+		return err
+	}
+	if err := ensureColumn("checkins", "resubmit_count",
+		"ALTER TABLE checkins ADD COLUMN resubmit_count INT NOT NULL DEFAULT 0 "+
+			"COMMENT '被拒绝后重新提交的次数' AFTER decided_by"); err != nil {
+		return err
+	}
+	if err := ensureColumn("checkins", "reminder_sent_at",
+		"ALTER TABLE checkins ADD COLUMN reminder_sent_at DATETIME NULL "+
+			"COMMENT '最后确认日提醒发送时间（UTC）' AFTER resubmit_count"); err != nil {
+		return err
+	}
+	if err := ensureIndex("checkins", "idx_approver_status",
+		"ALTER TABLE checkins ADD KEY idx_approver_status (approver_id, status)"); err != nil {
+		return err
+	}
 
 	if err := ensureIndex("users", "uk_account",
 		"ALTER TABLE users ADD UNIQUE KEY uk_account (account)"); err != nil {

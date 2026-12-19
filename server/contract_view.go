@@ -33,9 +33,10 @@ type contractRow struct {
 type goalView struct {
 	Key          string `json:"key"`
 	Name         string `json:"name"`
-	DailyQuota   int64  `json:"dailyQuota"`   // 今天生效的额度；今天未生效则为 0
-	ActiveToday  bool   `json:"activeToday"`  // 今天是否要求完成
-	CheckedToday bool   `json:"checkedToday"` // 今天是否已勾选
+	DailyQuota   int64  `json:"dailyQuota"`            // 今天生效的额度；今天未生效则为 0
+	ActiveToday  bool   `json:"activeToday"`           // 今天是否要求完成
+	CheckedToday bool   `json:"checkedToday"`          // 今天是否已生效（approved）
+	TodayStatus  string `json:"todayStatus,omitempty"` // approved / pending / rejected / expired
 	DoneDays     int    `json:"doneDays"`
 	PastDays     int    `json:"pastDays"`
 	PendingFrom  string `json:"pendingFrom,omitempty"`  // 明天起生效的日期
@@ -49,27 +50,38 @@ type supervisorView struct {
 	Name    string `json:"name"`
 }
 
+type contractMutualView struct {
+	ID            int64          `json:"id"`
+	Status        string         `json:"status"`
+	Partner       mutualUserView `json:"partner"`
+	EffectiveFrom string         `json:"effectiveFrom,omitempty"`
+	EffectiveTo   string         `json:"effectiveTo,omitempty"`
+}
+
 type contractView struct {
 	contractRow
-	TotalQuota     int64            `json:"totalQuota"`  // B，分
-	DailyUnlock    int64            `json:"dailyUnlock"` // 今天的每日解锁，分
-	Unlocked       int64            `json:"unlocked"`    // 分
-	Cap            int64            `json:"cap"`         // 分，等于 TotalQuota
-	Lost           int64            `json:"lost"`        // 分
-	Earned         int64            `json:"earned"`      // 分，已过完整天数赚到
-	Possible       int64            `json:"possible"`    // 分，同期应赚到
-	CompletionRate int              `json:"completionRate"`
-	FullDays       int              `json:"fullDays"`
-	Elapsed        int              `json:"elapsed"`
-	FinishedDays   int              `json:"finishedDays"`
-	TodayEarned    int64            `json:"todayEarned"`
-	TodayPossible  int64            `json:"todayPossible"`
-	LedgerTotal    int64            `json:"ledgerTotal"`  // 手记支出合计，分；只对所有者展示
-	FinalCeiling   int64            `json:"finalCeiling"` // 最终可解锁上限 B − 断签损失
-	Goals          []goalView       `json:"goals"`
-	Calendar       []dayCell        `json:"calendar"`
-	Pledge         *pledgeView      `json:"pledge,omitempty"`
-	Supervisors    []supervisorView `json:"supervisors"` // 当前监督者名单，只对所有者展示
+	TotalQuota     int64               `json:"totalQuota"`  // B，分
+	DailyUnlock    int64               `json:"dailyUnlock"` // 今天的每日解锁，分
+	Unlocked       int64               `json:"unlocked"`    // 分
+	Cap            int64               `json:"cap"`         // 分，等于 TotalQuota
+	Lost           int64               `json:"lost"`        // 分
+	Earned         int64               `json:"earned"`      // 分，已过完整天数赚到
+	Possible       int64               `json:"possible"`    // 分，同期应赚到
+	CompletionRate int                 `json:"completionRate"`
+	FullDays       int                 `json:"fullDays"`
+	Elapsed        int                 `json:"elapsed"`
+	FinishedDays   int                 `json:"finishedDays"`
+	TodayEarned    int64               `json:"todayEarned"`
+	TodayPending   int64               `json:"todayPending"`
+	TodayPossible  int64               `json:"todayPossible"`
+	PendingCount   int                 `json:"pendingCount"`
+	LedgerTotal    int64               `json:"ledgerTotal"`  // 手记支出合计，分；只对所有者展示
+	FinalCeiling   int64               `json:"finalCeiling"` // 最终可解锁上限 B − 断签损失
+	Goals          []goalView          `json:"goals"`
+	Calendar       []dayCell           `json:"calendar"`
+	Pledge         *pledgeView         `json:"pledge,omitempty"`
+	Supervisors    []supervisorView    `json:"supervisors"` // 当前监督者名单，只对所有者展示
+	Mutual         *contractMutualView `json:"mutual,omitempty"`
 }
 
 // loadContractSupervisors 读取合约当前的监督者，按分享先后排序；不依赖好友关系是否仍存在。
@@ -98,13 +110,153 @@ func loadContractSupervisors(viewerID, contractID int64) ([]supervisorView, erro
 	return out, rows.Err()
 }
 
+// checkinRecord 是带审批状态的打卡行，供视图展示待确认/已拒绝/已失效。
+type checkinRecord struct {
+	ID             int64
+	GoalKey        string
+	CheckinDate    time.Time
+	Quota          int64
+	Status         string
+	ApproverID     sql.NullInt64
+	SubmittedAt    sql.NullString
+	DecidedAt      sql.NullString
+	DecidedBy      sql.NullInt64
+	ResubmitCount  int
+	ReminderSentAt sql.NullString
+}
+
+// loadCheckinRecords 读取合约全部打卡（含所有审批状态）；时间列用 DATE_FORMAT 避免时区误转。
+func loadCheckinRecords(contractID int64) (map[string]map[string]checkinRecord, error) {
+	rows, err := db.Query(
+		`SELECT id, goal_key, checkin_date, quota, status, approver_id,
+		        DATE_FORMAT(submitted_at, '%Y-%m-%d %H:%i:%s'),
+		        DATE_FORMAT(decided_at, '%Y-%m-%d %H:%i:%s'),
+		        decided_by, resubmit_count,
+		        DATE_FORMAT(reminder_sent_at, '%Y-%m-%d %H:%i:%s')
+		   FROM checkins WHERE contract_id = ? ORDER BY id`, contractID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make(map[string]map[string]checkinRecord)
+	for rows.Next() {
+		var rec checkinRecord
+		if err := rows.Scan(
+			&rec.ID, &rec.GoalKey, &rec.CheckinDate, &rec.Quota, &rec.Status, &rec.ApproverID,
+			&rec.SubmittedAt, &rec.DecidedAt, &rec.DecidedBy, &rec.ResubmitCount, &rec.ReminderSentAt,
+		); err != nil {
+			return nil, err
+		}
+		ds := rec.CheckinDate.Format("2006-01-02")
+		if out[ds] == nil {
+			out[ds] = make(map[string]checkinRecord)
+		}
+		out[ds][rec.GoalKey] = rec
+	}
+	return out, rows.Err()
+}
+
+// approvedCheckinsFromRecords 只保留 approved 打卡，供 computeStats 计算已解锁与完成率。
+func approvedCheckinsFromRecords(records map[string]map[string]checkinRecord) map[string]dayCheckins {
+	out := make(map[string]dayCheckins)
+	for ds, byGoal := range records {
+		for key, rec := range byGoal {
+			if rec.Status != checkinApproved {
+				continue
+			}
+			if out[ds] == nil {
+				out[ds] = dayCheckins{}
+			}
+			out[ds][key] = rec.Quota
+		}
+	}
+	return out
+}
+
+// pendingSummary 汇总仍有效的待确认打卡：按天金额、今日待确认金额、条数，以及今日各目标的有效状态。
+func pendingSummary(records map[string]map[string]checkinRecord, today time.Time) (map[string]int64, int64, int, map[string]string) {
+	pendingByDay := make(map[string]int64)
+	todayStr := today.Format("2006-01-02")
+	todayStatus := make(map[string]string)
+	var todayPending int64
+	pendingCount := 0
+	for ds, byGoal := range records {
+		for key, rec := range byGoal {
+			eff := effectiveCheckinStatus(rec.Status, rec.CheckinDate, today)
+			if eff == checkinPending {
+				pendingByDay[ds] += rec.Quota
+				pendingCount++
+				if ds == todayStr {
+					todayPending += rec.Quota
+				}
+			}
+			if ds == todayStr {
+				todayStatus[key] = eff
+			}
+		}
+	}
+	return pendingByDay, todayPending, pendingCount, todayStatus
+}
+
+// applyPendingToCalendar 把待确认金额写进日历格；有待确认时不再标成已断签。
+func applyPendingToCalendar(cells []dayCell, pendingByDay map[string]int64) {
+	for i := range cells {
+		if p := pendingByDay[cells[i].Date]; p > 0 {
+			cells[i].Pending = p
+			if cells[i].Missed {
+				cells[i].Missed = false
+			}
+		}
+	}
+}
+
+// loadContractMutualView 返回当前合约正在进行或今日仍有效的互相监督关系。
+func loadContractMutualView(viewerID, contractID int64) (*contractMutualView, error) {
+	today := todayDate().Format("2006-01-02")
+	var r mutualRelation
+	err := db.QueryRow(
+		`SELECT `+mutualSelect+`
+		   FROM mutual_supervisions
+		  WHERE (contract_a_id = ? OR contract_b_id = ?)
+		    AND (status = ? OR (status = ? AND effective_to IS NOT NULL AND effective_to >= ?))
+		  ORDER BY id DESC LIMIT 1`,
+		contractID, contractID, mutualStatusActive, mutualStatusEnded, today,
+	).Scan(
+		&r.ID, &r.ContractAID, &r.ContractBID, &r.UserAID, &r.UserBID, &r.Status, &r.InvitedBy,
+		&r.EffectiveFrom, &r.EffectiveTo, &r.CreatedAt, &r.AcceptedAt, &r.EndedAt, &r.EndedBy, &r.EndReason,
+	)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	partnerID := r.UserBID
+	if contractID == r.ContractBID {
+		partnerID = r.UserAID
+	}
+	partner, err := loadMutualUserView(viewerID, partnerID)
+	if err != nil {
+		return nil, err
+	}
+	v := &contractMutualView{ID: r.ID, Status: r.Status, Partner: partner}
+	if r.EffectiveFrom.Valid {
+		v.EffectiveFrom = r.EffectiveFrom.Time.Format("2006-01-02")
+	}
+	if r.EffectiveTo.Valid {
+		v.EffectiveTo = r.EffectiveTo.Time.Format("2006-01-02")
+	}
+	return v, nil
+}
+
 // buildGoalViews 汇总每个目标今天与明天的状态。按 goal_key 去重，只展示今天或明天仍生效的目标。
 func buildGoalViews(goals []goalVersion, checkins map[string]dayCheckins,
-	st contractStats, ref, endDate, today time.Time) []goalView {
+	st contractStats, ref, endDate, today time.Time, todayStatus map[string]string) []goalView {
 
 	next := ref.AddDate(0, 0, 1)
 	nextValid := !next.After(endDate)
-	todayKey := today.Format("2006-01-02")
 
 	type agg struct {
 		last  *goalVersion
@@ -145,7 +297,8 @@ func buildGoalViews(goals []goalVersion, checkins map[string]dayCheckins,
 		if a.today != nil {
 			v.ActiveToday = true
 			v.DailyQuota = a.today.Quota
-			v.CheckedToday = checkins[todayKey][key] > 0
+			v.TodayStatus = todayStatus[key]
+			v.CheckedToday = v.TodayStatus == checkinApproved
 		}
 		switch {
 		case a.today == nil:
@@ -219,13 +372,15 @@ func loadContractView(userID, contractID int64) (*contractView, error) {
 	if err != nil {
 		return nil, err
 	}
-	checkins, err := loadCheckins(contractID)
+	records, err := loadCheckinRecords(contractID)
 	if err != nil {
 		return nil, err
 	}
-
+	checkins := approvedCheckinsFromRecords(records)
 	today := todayDate()
+	pendingByDay, todayPending, pendingCount, todayStatus := pendingSummary(records, today)
 	st := computeStats(start, endDate, c.InitialQuota, goals, checkins, today)
+	applyPendingToCalendar(st.Calendar, pendingByDay)
 
 	ledger, err := ledgerTotal(contractID)
 	if err != nil {
@@ -251,13 +406,17 @@ func loadContractView(userID, contractID int64) (*contractView, error) {
 	if ref.After(endDate) {
 		ref = endDate
 	}
-	list := buildGoalViews(goals, checkins, st, ref, endDate, today)
+	list := buildGoalViews(goals, checkins, st, ref, endDate, today, todayStatus)
 
 	pledge, err := loadLatestPledge(contractID)
 	if err != nil {
 		return nil, err
 	}
 	supervisors, err := loadContractSupervisors(userID, contractID)
+	if err != nil {
+		return nil, err
+	}
+	mutual, err := loadContractMutualView(userID, contractID)
 	if err != nil {
 		return nil, err
 	}
@@ -276,12 +435,15 @@ func loadContractView(userID, contractID int64) (*contractView, error) {
 		Elapsed:        st.Elapsed,
 		FinishedDays:   st.FinishedDays,
 		TodayEarned:    st.TodayEarned,
+		TodayPending:   todayPending,
 		TodayPossible:  st.TodayPossible,
+		PendingCount:   pendingCount,
 		LedgerTotal:    ledger,
 		FinalCeiling:   ceiling,
 		Pledge:         pledgeViewOf(pledge),
 		Goals:          list,
 		Calendar:       st.Calendar,
 		Supervisors:    supervisors,
+		Mutual:         mutual,
 	}, nil
 }

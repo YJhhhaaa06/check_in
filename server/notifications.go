@@ -316,14 +316,13 @@ func moneyText(cents int64) string {
 	return fmt.Sprintf("%d.%02d", cents/100, cents%100)
 }
 
-// notifySupervisors 把对账结果发给当前合约的所有好友监督者，判定非通过算 critical。
+// notifySupervisors 把对账结果发给当前合约的所有监督者（含有效互相监督伙伴），判定非通过算 critical。
 func notifySupervisors(contractID, actorID int64, actorAccount, title string, total int64, verdict string, pledgeVersion int) {
-	rows, err := db.Query("SELECT user_id FROM contract_shares WHERE contract_id = ?", contractID)
+	recipients, err := contractSupervisorRecipients(contractID)
 	if err != nil {
 		log.Printf("读取监督者失败: %v", err)
 		return
 	}
-	defer rows.Close()
 
 	severity := severityInfo
 	if verdict != "pass" {
@@ -333,12 +332,7 @@ func notifySupervisors(contractID, actorID int64, actorAccount, title string, to
 		"%s 的「%s」已对账：%s，支出 ¥%s",
 		actorAccount, title, verdictText(verdict), moneyText(total),
 	)
-	for rows.Next() {
-		var userID int64
-		if err := rows.Scan(&userID); err != nil {
-			log.Printf("读取监督者失败: %v", err)
-			return
-		}
+	for _, userID := range recipients {
 		createNotificationWithPledge(userID, "contract_settled", severity, actorID, contractID, body, pledgeVersion)
 	}
 }
@@ -369,18 +363,12 @@ func notifyRule(contractID, actorID int64, actorAccount, kind, detail string) {
 	body := fmt.Sprintf("%s %s", actorText(actorAccount), detail)
 	insertContractEvent(contractID, "rule_changed", "", body)
 
-	rows, err := db.Query("SELECT user_id FROM contract_shares WHERE contract_id = ?", contractID)
+	recipients, err := contractSupervisorRecipients(contractID)
 	if err != nil {
 		log.Printf("读取监督者失败: %v", err)
 		return
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var userID int64
-		if err := rows.Scan(&userID); err != nil {
-			log.Printf("读取监督者失败: %v", err)
-			return
-		}
+	for _, userID := range recipients {
 		insertNotification(userID, "contract_rule_changed", severityInfo, actorID, contractID, kind, body, 0)
 	}
 }
@@ -410,18 +398,12 @@ func notifySupervisorRemoved(contractID, actorID int64, actorAccount, title stri
 }
 
 func notifyContractSupervisors(contractID, actorID int64, kind, severity, body string, pledgeVersion int) {
-	rows, err := db.Query("SELECT user_id FROM contract_shares WHERE contract_id = ?", contractID)
+	recipients, err := contractSupervisorRecipients(contractID)
 	if err != nil {
 		log.Printf("读取监督者失败: %v", err)
 		return
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var userID int64
-		if err := rows.Scan(&userID); err != nil {
-			log.Printf("读取监督者失败: %v", err)
-			return
-		}
+	for _, userID := range recipients {
 		createNotificationWithPledge(userID, kind, severity, actorID, contractID, body, pledgeVersion)
 	}
 }

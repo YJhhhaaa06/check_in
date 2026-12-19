@@ -62,5 +62,13 @@ func registerRoutes(mux *http.ServeMux) {
 	mux.Handle("DELETE /api/contracts/{id}/shares/{userId}", requireUser(http.HandlerFunc(handleUnshareContract)))
 	mux.Handle("GET /api/supervised", requireUser(http.HandlerFunc(handleListSupervised)))
 	mux.Handle("GET /api/supervised/{id}", requireUser(http.HandlerFunc(handleSupervisedView)))
+	mux.Handle("GET /api/mutual", requireUser(http.HandlerFunc(handleGetMutual)))
+	mux.Handle("POST /api/mutual/invites", requireUser(http.HandlerFunc(handleInviteMutual)))
+	mux.Handle("POST /api/mutual/invites/{id}/accept", requireUser(http.HandlerFunc(handleAcceptMutualInvite)))
+	mux.Handle("POST /api/mutual/invites/{id}/decline", requireUser(http.HandlerFunc(handleDeclineMutualInvite)))
+	mux.Handle("DELETE /api/mutual/invites/{id}", requireUser(http.HandlerFunc(handleCancelMutualInvite)))
+	mux.Handle("POST /api/mutual/end", requireUser(http.HandlerFunc(handleEndMutual)))
+	mux.Handle("GET /api/mutual/pending", requireUser(http.HandlerFunc(handleListPendingApprovals)))
+	mux.Handle("POST /api/mutual/checkins/decisions", requireUser(http.HandlerFunc(handleDecideCheckins)))
 	mux.HandleFunc("GET /api/share/{token}", handleSharedView)
 }

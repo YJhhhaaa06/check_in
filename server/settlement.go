@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"log"
 	"net/http"
 	"strconv"
 	"time"
@@ -193,6 +194,10 @@ func handleSettlement(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// 正式对账按当前已确认结算；仍待确认的打卡统一关闭，之后不能再确认，也不改快照。
+	if err := expirePendingCheckinsForContract(id); err != nil {
+		log.Printf("关闭待确认打卡失败: %v", err)
+	}
 
 	if prevErr == sql.ErrNoRows || prevTotal != total || prevVerdict != verdict {
 		// 和平退出的合约不再推送承诺资料。
@@ -201,6 +206,14 @@ func handleSettlement(w http.ResponseWriter, r *http.Request) {
 			pledgeVersion = 0
 		}
 		notifySupervisors(id, currentUser(r), currentAuth(r).Account, view.Title, total, verdict, pledgeVersion)
+	}
+	// 先通知监督者（含互相监督伙伴），再结束关系，避免伙伴漏收对账结果。
+	endReason := mutualReasonSettled
+	if view.Status == "abandoned" {
+		endReason = mutualReasonAbandoned
+	}
+	if err := endMutualPairsForContract(id, end, endReason); err != nil {
+		log.Printf("结束互相监督关系失败: %v", err)
 	}
 
 	writeJSON(w, http.StatusOK, settlementResult{

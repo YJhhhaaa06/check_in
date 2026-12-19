@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"fmt"
+	"log"
 	"net/http"
 	"strconv"
 )
@@ -87,6 +88,12 @@ func handleConcede(w http.ResponseWriter, r *http.Request) {
 		moneyText(total), moneyText(view.Unlocked), moneyText(view.FinalCeiling),
 	)
 	insertContractEvent(id, "failed", "failed", detail)
+	if err := expirePendingCheckinsForContract(id); err != nil {
+		log.Printf("关闭待确认打卡失败: %v", err)
+	}
+	if err := endMutualPairsForContract(id, today, mutualReasonFailed); err != nil {
+		log.Printf("结束互相监督关系失败: %v", err)
+	}
 
 	pledgeVersion := latestPledgeImageVersion(id)
 	body := fmt.Sprintf(

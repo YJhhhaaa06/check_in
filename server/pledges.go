@@ -223,18 +223,16 @@ func savePledgeImage(file io.Reader) (string, error) {
 	return name, nil
 }
 
-// canViewContract 与合约可见性保持一致：所有者或已被分享的监督者。
+// canViewContract 与合约可见性保持一致：所有者、已被分享的监督者或互相监督伙伴。
 func canViewContract(userID, contractID int64) bool {
 	if owns, err := ownsContract(userID, contractID); err == nil && owns {
 		return true
 	}
-	var n int
-	if err := db.QueryRow(
-		"SELECT COUNT(*) FROM contract_shares WHERE contract_id = ? AND user_id = ?", contractID, userID,
-	).Scan(&n); err != nil {
+	shared, mutual, err := supervisedAccess(userID, contractID)
+	if err != nil {
 		return false
 	}
-	return n > 0
+	return shared || mutual
 }
 
 func handlePledgeImage(w http.ResponseWriter, r *http.Request) {

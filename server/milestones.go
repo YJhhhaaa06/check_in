@@ -130,12 +130,11 @@ func ensureMilestoneEvent(m milestoneContract, state string) {
 	if state != "missing" && state != "defaulted" {
 		return
 	}
-	rows, err := db.Query("SELECT user_id FROM contract_shares WHERE contract_id = ?", m.ID)
+	recipients, err := contractSupervisorRecipients(m.ID)
 	if err != nil {
 		log.Printf("读取监督者失败: %v", err)
 		return
 	}
-	defer rows.Close()
 
 	actor := m.OwnerAccount
 	if actor == "" {
@@ -146,12 +145,7 @@ func ensureMilestoneEvent(m milestoneContract, state string) {
 	if state == "defaulted" {
 		pledgeVersion = latestPledgeImageVersion(m.ID)
 	}
-	for rows.Next() {
-		var userID int64
-		if err := rows.Scan(&userID); err != nil {
-			log.Printf("读取监督者失败: %v", err)
-			return
-		}
+	for _, userID := range recipients {
 		createNotificationWithPledge(userID, "contract_"+state, milestoneSeverity(state), 0, m.ID, body, pledgeVersion)
 	}
 }

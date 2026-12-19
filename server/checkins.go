@@ -62,6 +62,8 @@ func activeContractPeriod(userID, contractID int64) (time.Time, time.Time, int, 
 
 // handleCheckin 只接受「今天」，这是「不能补卡」的落地点。
 // 一次可以勾多个目标，已勾过的会被忽略，方便「全部完成」。
+// 在互相监督有效期内提交会进入 pending，由对方确认后才解锁额度；
+// 被拒绝的目标当天可以重新提交，回到 pending。
 func handleCheckin(w http.ResponseWriter, r *http.Request) {
 	me := currentUser(r)
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -89,6 +91,12 @@ func handleCheckin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var contractStatus string
+	if err := db.QueryRow("SELECT status FROM contracts WHERE id = ? AND user_id = ?", id, me).Scan(&contractStatus); err != nil {
+		writeError(w, http.StatusInternalServerError, "读取合约失败")
+		return
+	}
+
 	goals, err := loadGoals(id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "读取目标失败")
@@ -100,19 +108,135 @@ func handleCheckin(w http.ResponseWriter, r *http.Request) {
 		quota[g.Key] = g.Quota
 	}
 
+	approvalRequired, approverID, err := checkinApprovalRequired(id, contractStatus, today)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取互相监督关系失败")
+		return
+	}
+
+	tx, err := db.Begin()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "打卡失败")
+		return
+	}
+	defer tx.Rollback()
+
+	type existingCheckin struct {
+		ID     int64
+		Status string
+	}
+	existing := make(map[string]existingCheckin)
+	rows, err := tx.Query(
+		`SELECT id, goal_key, status FROM checkins
+		  WHERE contract_id = ? AND checkin_date = ? FOR UPDATE`,
+		id, today.Format("2006-01-02"),
+	)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取打卡失败")
+		return
+	}
+	for rows.Next() {
+		var row existingCheckin
+		var key string
+		if err := rows.Scan(&row.ID, &key, &row.Status); err != nil {
+			rows.Close()
+			writeError(w, http.StatusInternalServerError, "读取打卡失败")
+			return
+		}
+		existing[key] = row
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		writeError(w, http.StatusInternalServerError, "读取打卡失败")
+		return
+	}
+	rows.Close()
+
+	nowUTC := utcNowString()
+	changedPending := false
+	processed := make(map[string]bool, len(req.GoalKeys))
 	for _, key := range req.GoalKeys {
+		if processed[key] {
+			continue
+		}
+		processed[key] = true
 		q, ok := quota[key]
 		if !ok {
 			continue
 		}
-		if _, err := db.Exec(
-			`INSERT IGNORE INTO checkins (contract_id, goal_key, checkin_date, quota)
-			 VALUES (?, ?, ?, ?)`,
-			id, key, today.Format("2006-01-02"), q,
-		); err != nil {
-			writeError(w, http.StatusInternalServerError, "打卡失败")
-			return
+		cur, exists := existing[key]
+		if !exists {
+			if approvalRequired {
+				res, err := tx.Exec(
+					`INSERT IGNORE INTO checkins
+					        (contract_id, goal_key, checkin_date, quota, status, approver_id,
+					         submitted_at, decided_at, decided_by, resubmit_count, reminder_sent_at)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, 0, NULL)`,
+					id, key, today.Format("2006-01-02"), q, checkinPending, approverID, nowUTC,
+				)
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, "打卡失败")
+					return
+				}
+				if n, _ := res.RowsAffected(); n > 0 {
+					changedPending = true
+				}
+			} else {
+				if _, err := tx.Exec(
+					`INSERT IGNORE INTO checkins
+					        (contract_id, goal_key, checkin_date, quota, status, approver_id,
+					         submitted_at, decided_at, decided_by, resubmit_count, reminder_sent_at)
+					 VALUES (?, ?, ?, ?, ?, NULL, ?, ?, NULL, 0, NULL)`,
+					id, key, today.Format("2006-01-02"), q, checkinApproved, nowUTC, nowUTC,
+				); err != nil {
+					writeError(w, http.StatusInternalServerError, "打卡失败")
+					return
+				}
+			}
+			continue
 		}
+		if cur.Status != checkinRejected {
+			continue // 待确认或已确认的目标幂等忽略
+		}
+		if approvalRequired {
+			res, err := tx.Exec(
+				`UPDATE checkins
+				    SET status = ?, approver_id = ?, submitted_at = ?, decided_at = NULL,
+				        decided_by = NULL, resubmit_count = resubmit_count + 1, reminder_sent_at = NULL
+				  WHERE id = ? AND status = ?`,
+				checkinPending, approverID, nowUTC, cur.ID, checkinRejected,
+			)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "重新提交打卡失败")
+				return
+			}
+			if n, _ := res.RowsAffected(); n > 0 {
+				changedPending = true
+			}
+		} else {
+			if _, err := tx.Exec(
+				`UPDATE checkins
+				    SET status = ?, approver_id = NULL, submitted_at = ?, decided_at = ?,
+				        decided_by = NULL, resubmit_count = resubmit_count + 1, reminder_sent_at = NULL
+				  WHERE id = ? AND status = ?`,
+				checkinApproved, nowUTC, nowUTC, cur.ID, checkinRejected,
+			); err != nil {
+				writeError(w, http.StatusInternalServerError, "重新提交打卡失败")
+				return
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		writeError(w, http.StatusInternalServerError, "打卡失败")
+		return
+	}
+
+	if changedPending && approverID > 0 {
+		title := ""
+		if c, err := loadMutualContractInfo(db, id); err == nil {
+			title = c.Title
+		}
+		notifyCheckinPending(me, approverID, id, currentAuth(r).Account, title, today)
 	}
 
 	view, err := loadContractView(me, id)
@@ -124,6 +248,7 @@ func handleCheckin(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleCancelCheckin 允许撤销今天的勾选，历史日期永远不可改。
+// 已审批通过的打卡不可撤回；待确认/被拒绝的打卡当天仍可取消。
 func handleCancelCheckin(w http.ResponseWriter, r *http.Request) {
 	me := currentUser(r)
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -145,12 +270,56 @@ func handleCancelCheckin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, err := db.Exec(
-		"DELETE FROM checkins WHERE contract_id = ? AND goal_key = ? AND checkin_date = ?",
-		id, key, todayDate().Format("2006-01-02"),
-	); err != nil {
+	today := todayDate()
+	tx, err := db.Begin()
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "撤销打卡失败")
 		return
+	}
+	defer tx.Rollback()
+
+	var checkinID int64
+	var checkinStatus string
+	var approverID sql.NullInt64
+	err = tx.QueryRow(
+		`SELECT id, status, approver_id FROM checkins
+		  WHERE contract_id = ? AND goal_key = ? AND checkin_date = ? FOR UPDATE`,
+		id, key, today.Format("2006-01-02"),
+	).Scan(&checkinID, &checkinStatus, &approverID)
+	if err == sql.ErrNoRows {
+		_ = tx.Rollback()
+		view, verr := loadContractView(me, id)
+		if verr != nil {
+			writeError(w, http.StatusInternalServerError, "读取合约失败")
+			return
+		}
+		writeJSON(w, http.StatusOK, view)
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取打卡失败")
+		return
+	}
+	if checkinStatus == checkinApproved && approverID.Valid {
+		writeError(w, http.StatusConflict, "已确认的打卡不能撤回")
+		return
+	}
+
+	if _, err := tx.Exec("DELETE FROM checkins WHERE id = ?", checkinID); err != nil {
+		writeError(w, http.StatusInternalServerError, "撤销打卡失败")
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		writeError(w, http.StatusInternalServerError, "撤销打卡失败")
+		return
+	}
+
+	if checkinStatus == checkinPending && approverID.Valid {
+		title := ""
+		if c, err := loadMutualContractInfo(db, id); err == nil {
+			title = c.Title
+		}
+		refreshCheckinPendingAfterCancel(me, approverID.Int64, id, currentAuth(r).Account, title, today)
 	}
 
 	view, err := loadContractView(me, id)

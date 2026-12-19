@@ -13,6 +13,7 @@ func main() {
 		log.Fatalf("初始化数据库失败: %v", err)
 	}
 	go startMilestoneLoop()
+	go startMutualLoop()
 
 	mux := http.NewServeMux()
 	registerRoutes(mux)
