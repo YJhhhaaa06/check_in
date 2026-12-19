@@ -1,8 +1,12 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { api, type ContractShare } from '../api'
+import { onMounted, ref, watch } from 'vue'
+import { api, type ContractShare, type Supervisor } from '../api'
 
-const props = defineProps<{ contractId: number }>()
+const props = defineProps<{
+  contractId: number
+  editable?: boolean
+  supervisors?: Supervisor[]
+}>()
 const emit = defineEmits<{ openFriends: [] }>()
 
 const rows = ref<ContractShare[]>([])
@@ -11,8 +15,13 @@ const error = ref('')
 const busyId = ref<number | null>(null)
 
 async function load() {
-  loading.value = true
   error.value = ''
+  if (!props.editable) {
+    rows.value = []
+    loading.value = false
+    return
+  }
+  loading.value = true
   try {
     rows.value = await api.listContractShares(props.contractId)
   } catch (e) {
@@ -41,51 +50,81 @@ async function toggle(row: ContractShare) {
 }
 
 onMounted(load)
+watch(() => `${props.contractId}:${props.editable}`, () => void load())
 </script>
 
 <template>
   <section class="space-y-3">
     <div>
-      <h2 class="text-sm font-medium text-zinc-700">好友监督</h2>
+      <h2 class="text-sm font-medium text-zinc-700">监督者</h2>
       <p class="mt-1 text-xs leading-relaxed text-zinc-400">
-        被分享的好友可以查看打卡、额度与对账结果，看不到消费明细。可随时撤销。
+        <template v-if="editable">
+          被分享的好友可以查看打卡、额度与对账结果，看不到消费明细。可随时撤销。
+        </template>
+        <template v-else>合约已结束，监督者名单只读展示。</template>
       </p>
     </div>
 
-    <p v-if="loading" class="text-xs text-zinc-400">加载中…</p>
-    <p v-else-if="error && !rows.length" class="text-sm text-red-600">{{ error }}</p>
-    <p v-else-if="!rows.length" class="rounded-xl bg-white px-4 py-4 text-xs text-zinc-400">
-      还没有好友。先去
-      <button
-        type="button"
-        class="font-medium text-zinc-900 underline underline-offset-2"
-        @click="emit('openFriends')"
-      >
-        好友页
-      </button>
-      添加，再回来分享。
-    </p>
-    <div v-else class="space-y-2">
-      <p v-if="error" class="text-sm text-red-600">{{ error }}</p>
-      <div
-        v-for="row in rows"
-        :key="row.id"
-        class="flex items-center justify-between gap-3 rounded-xl bg-white px-4 py-3"
-      >
-        <div class="min-w-0">
-          <p class="truncate text-sm">{{ row.name || row.account }}</p>
-          <p class="truncate text-xs text-zinc-400">{{ row.account }}</p>
-        </div>
+    <template v-if="editable">
+      <p v-if="loading" class="text-xs text-zinc-400">加载中…</p>
+      <p v-else-if="error && !rows.length" class="text-sm text-red-600">{{ error }}</p>
+      <p v-else-if="!rows.length" class="rounded-xl bg-white px-4 py-4 text-xs text-zinc-400">
+        还没有好友。先去
         <button
           type="button"
-          class="shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium transition disabled:opacity-30"
-          :class="row.shared ? 'bg-zinc-900 text-white' : 'border border-zinc-200 text-zinc-600'"
-          :disabled="busyId !== null"
-          @click="toggle(row)"
+          class="font-medium text-zinc-900 underline underline-offset-2"
+          @click="emit('openFriends')"
         >
-          {{ busyId === row.id ? '处理中…' : row.shared ? '已分享' : '分享' }}
+          好友页
         </button>
+        添加，再回来分享。
+      </p>
+      <div v-else class="space-y-2">
+        <p v-if="error" class="text-sm text-red-600">{{ error }}</p>
+        <div
+          v-for="row in rows"
+          :key="row.id"
+          class="flex items-center justify-between gap-3 rounded-xl bg-white px-4 py-3"
+        >
+          <div class="min-w-0">
+            <p class="truncate text-sm">{{ row.name || row.account }}</p>
+            <p class="truncate text-xs text-zinc-400">{{ row.account }}</p>
+          </div>
+          <button
+            type="button"
+            class="shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium transition disabled:opacity-30"
+            :class="row.shared ? 'bg-zinc-900 text-white' : 'border border-zinc-200 text-zinc-600'"
+            :disabled="busyId !== null"
+            @click="toggle(row)"
+          >
+            {{ busyId === row.id ? '处理中…' : row.shared ? '已分享' : '分享' }}
+          </button>
+        </div>
       </div>
-    </div>
+    </template>
+
+    <template v-else>
+      <p
+        v-if="!supervisors?.length"
+        class="rounded-xl bg-white px-4 py-4 text-xs text-zinc-400"
+      >
+        还没有监督者。
+      </p>
+      <div v-else class="space-y-2">
+        <div
+          v-for="s in supervisors"
+          :key="s.id"
+          class="flex items-center justify-between gap-3 rounded-xl bg-white px-4 py-3"
+        >
+          <div class="min-w-0">
+            <p class="truncate text-sm">{{ s.name || s.account }}</p>
+            <p class="truncate text-xs text-zinc-400">{{ s.account }}</p>
+          </div>
+          <span class="shrink-0 rounded-full bg-zinc-100 px-2 py-0.5 text-xs text-zinc-500">
+            监督者
+          </span>
+        </div>
+      </div>
+    </template>
   </section>
 </template>

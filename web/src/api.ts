@@ -29,6 +29,12 @@ export interface Pledge {
   updatedAt: string
 }
 
+export interface Supervisor {
+  id: number
+  account: string
+  name: string
+}
+
 export interface Contract {
   id: number
   title: string
@@ -66,6 +72,7 @@ export interface Contract {
   goals: Goal[]
   calendar: DayCell[]
   pledge?: Pledge
+  supervisors: Supervisor[]
 }
 
 export interface GoalInput {

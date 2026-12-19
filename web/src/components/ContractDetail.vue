@@ -34,6 +34,10 @@ const state = computed(() => props.contract.submissionState)
 const todayCell = computed(() => props.contract.calendar.find((d) => d.isToday))
 const isEditable = computed(() => props.contract.status === 'active')
 const isConceded = computed(() => props.contract.status === 'failed')
+const isExited = computed(() => isConceded.value && !!props.contract.abandonedOn)
+const isAfterExit = computed(
+  () => isExited.value && localDate() > (props.contract.abandonedOn ?? ''),
+)
 
 function localDate() {
   const d = new Date()
@@ -50,10 +54,17 @@ function contractPeriodEnd() {
 
 const canCreateNew = computed(() => {
   if (props.contract.status === 'active') return false
-  // 认输后周期仍然占满，结束后才能开新合约。
-  if (props.contract.status === 'failed') return localDate() > contractPeriodEnd()
+  // 认输后周期仍然占满；若已提前退出，次日即可开新合约。
+  if (props.contract.status === 'failed') {
+    if (props.contract.abandonedOn) return localDate() > props.contract.abandonedOn
+    return localDate() > contractPeriodEnd()
+  }
   return true
 })
+
+const canEarlyExit = computed(
+  () => isConceded.value && !props.contract.abandonedOn && localDate() <= contractPeriodEnd(),
+)
 
 const hasStarted = computed(() => props.contract.startDate <= localDate())
 const isExitDay = computed(
@@ -66,7 +77,7 @@ const isExitDay = computed(
 const isRunning = computed(
   () =>
     (props.contract.status === 'active' ||
-      props.contract.status === 'failed' ||
+      (props.contract.status === 'failed' && !isAfterExit.value) ||
       isExitDay.value) &&
     !!todayCell.value &&
     !todayCell.value.isFuture,
@@ -299,12 +310,19 @@ async function confirmConcede() {
       class="fixed inset-0 z-50 flex items-end justify-center bg-black/30 p-4 sm:items-center"
     >
       <div class="w-full max-w-md rounded-2xl bg-white p-5">
-        <h2 class="text-base font-semibold text-zinc-900">和平退出合约</h2>
-        <p class="mt-2 text-xs leading-relaxed text-zinc-500">
+        <h2 class="text-base font-semibold text-zinc-900">
+          {{ isConceded ? '提前退出合约' : '和平退出合约' }}
+        </h2>
+        <p v-if="isConceded" class="mt-2 text-xs leading-relaxed text-zinc-500">
+          合约会标记为提前退出：今天仍是最后一天，明天起不再打卡，次日可开新合约。
+          已认输记录与冻结额度保留；不会通知监督者，承诺资料继续向监督者展示。此操作不可撤销。
+        </p>
+        <p v-else class="mt-2 text-xs leading-relaxed text-zinc-500">
           合约会在今天结束后终止，不能恢复。所有监督者会收到一条 critical
           通知；承诺资料不会推送，并从监督者页收回。历史打卡、完成率和已解锁额度保持冻结。
         </p>
         <textarea
+          v-if="!isConceded"
           v-model="abandonReason"
           rows="3"
           maxlength="200"
@@ -327,7 +345,7 @@ async function confirmConcede() {
             :disabled="abandoning"
             @click="confirmAbandon"
           >
-            {{ abandoning ? '退出中…' : '确认和平退出' }}
+            {{ abandoning ? '退出中…' : isConceded ? '确认退出' : '确认和平退出' }}
           </button>
         </div>
       </div>
@@ -443,11 +461,18 @@ async function confirmConcede() {
 
     <div v-if="isConceded" class="rounded-2xl bg-white px-5 py-5">
       <div class="flex items-baseline justify-between gap-3">
-        <p class="text-sm font-medium text-red-600">已认输</p>
-        <span class="text-xs text-zinc-400">{{ contract.failedOn }}</span>
+        <p class="text-sm font-medium text-red-600">已认输{{ isExited ? ' · 已提前退出' : '' }}</p>
+        <span class="text-xs text-zinc-400">
+          {{ isExited ? `退出于 ${contract.abandonedOn}` : `${contract.failedOn} 认输` }}
+        </span>
       </div>
       <p class="mt-2 text-xs leading-relaxed text-zinc-500">
-        你按手记主动认输了这份合约。财务口径已冻结，打卡继续到周期结束，但不再解锁额度。
+        <template v-if="isExited">
+          你按手记主动认输了这份合约，并于 {{ contract.abandonedOn }} 提前退出。财务口径保持冻结，不再需要打卡。
+        </template>
+        <template v-else>
+          你按手记主动认输了这份合约。财务口径已冻结，打卡继续到周期结束，但不再解锁额度。
+        </template>
       </p>
       <div class="mt-4 grid grid-cols-2 gap-3 text-center">
         <div class="rounded-xl bg-zinc-50 px-3 py-3">
@@ -476,8 +501,21 @@ async function confirmConcede() {
         </div>
       </div>
       <p class="mt-3 text-xs leading-relaxed text-zinc-400">
-        目标、承诺资料、监督者与延期已冻结；不再需要对账。周期结束后才能开新合约。
+        <template v-if="isExited">
+          目标、承诺资料、监督者与延期已冻结；不再需要对账。已退出，次日可开新合约。
+        </template>
+        <template v-else>
+          目标、承诺资料、监督者与延期已冻结；不再需要对账。周期结束后才能开新合约。
+        </template>
       </p>
+      <button
+        v-if="canEarlyExit"
+        type="button"
+        class="mt-3 w-full rounded-xl border border-zinc-300 py-2.5 text-xs font-medium text-zinc-700"
+        @click="askAbandon"
+      >
+        和平退出（提前结束）
+      </button>
     </div>
 
     <div v-if="contract.status === 'abandoned'" class="rounded-xl bg-white px-4 py-3">
@@ -613,7 +651,13 @@ async function confirmConcede() {
         合约已结算。
       </p>
       <p v-else-if="isConceded" class="mt-3 text-center text-xs text-zinc-400">
-        {{ isRunning ? '已认输，打卡继续到周期结束。' : '已认输，周期已结束；打卡记录保留。' }}
+        {{
+          isExited
+            ? '已认输并提前退出，打卡记录保留。'
+            : isRunning
+              ? '已认输，打卡继续到周期结束。'
+              : '已认输，周期已结束；打卡记录保留。'
+        }}
       </p>
       <p v-else-if="!isRunning" class="mt-3 text-center text-xs text-zinc-400">
         今天不在合约周期内。
@@ -726,13 +770,15 @@ async function confirmConcede() {
       开始新合约
     </button>
 
-    <template v-if="isEditable">
-      <SharePanel
-        v-if="authenticated"
-        :contract-id="contract.id"
-        @open-friends="emit('openFriends')"
-      />
+    <SharePanel
+      v-if="authenticated"
+      :contract-id="contract.id"
+      :editable="isEditable"
+      :supervisors="contract.supervisors"
+      @open-friends="emit('openFriends')"
+    />
 
+    <template v-if="isEditable">
       <div v-if="!shareUrl">
         <button class="w-full text-xs text-zinc-400 underline" @click="invite">
           生成免登录只读链接
