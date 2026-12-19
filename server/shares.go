@@ -74,48 +74,104 @@ func handleCreateSupervisor(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]string{"token": token})
 }
 
+// dayGoalView 是某一天某个目标的状态；CheckinID 仅在审批人可处理时返回。
+type dayGoalView struct {
+	Key           string `json:"key"`
+	Name          string `json:"name"`
+	Quota         int64  `json:"quota"`
+	Status        string `json:"status"`
+	CheckinID     int64  `json:"checkinId,omitempty"`
+	ResubmitCount int    `json:"resubmitCount,omitempty"`
+	CanDecide     bool   `json:"canDecide,omitempty"`
+}
+
+type dayGoalsView struct {
+	Date  string        `json:"date"`
+	Goals []dayGoalView `json:"goals"`
+}
+
+// buildDayGoalViews 按天展开目标及审批状态，供监督页切换日期查看与审批。
+func buildDayGoalViews(dates []string, goals []goalVersion, records map[string]map[string]checkinRecord, viewerID int64, today time.Time) []dayGoalsView {
+	out := make([]dayGoalsView, 0, len(dates))
+	for _, ds := range dates {
+		d, err := time.ParseInLocation("2006-01-02", ds, time.Local)
+		if err != nil {
+			continue
+		}
+		day := dayGoalsView{Date: ds, Goals: make([]dayGoalView, 0)}
+		for _, g := range goalsOn(goals, d) {
+			item := dayGoalView{Key: g.Key, Name: g.Name, Quota: g.Quota}
+			if rec, ok := records[ds][g.Key]; ok {
+				eff := effectiveCheckinStatus(rec.Status, d, today)
+				item.Status = eff
+				item.Quota = rec.Quota
+				if eff == checkinPending && viewerID > 0 && rec.ApproverID.Valid && rec.ApproverID.Int64 == viewerID &&
+					!today.After(approvalLastDay(d)) {
+					item.CanDecide = true
+					item.CheckinID = rec.ID
+					item.ResubmitCount = rec.ResubmitCount
+				}
+			} else {
+				switch {
+				case d.After(today):
+					item.Status = "future"
+				case d.Equal(today):
+					item.Status = "todo"
+				default:
+					item.Status = "missed"
+				}
+			}
+			day.Goals = append(day.Goals, item)
+		}
+		out = append(out, day)
+	}
+	return out
+}
+
 type sharedView struct {
-	Title            string      `json:"title"`
-	StartDate        string      `json:"startDate"`
-	PeriodDays       int         `json:"periodDays"`
-	CheckinDays      int         `json:"checkinDays"`
-	FullDays         int         `json:"fullDays"`
-	Elapsed          int         `json:"elapsed"`
-	Completion       int         `json:"completionRate"`
-	Unlocked         int64       `json:"unlocked"`   // 分
-	Cap              int64       `json:"cap"`        // 分
-	TotalQuota       int64       `json:"totalQuota"` // 分
-	Earned           int64       `json:"earned"`     // 分
-	Possible         int64       `json:"possible"`   // 分
-	TodayEarned      int64       `json:"todayEarned"`
-	TodayPending     int64       `json:"todayPending"`
-	TodayPossible    int64       `json:"todayPossible"`
-	Goals            []goalView  `json:"goals"`
-	Status           string      `json:"status"`
-	Verdict          string      `json:"verdict"`
-	TotalSpent       int64       `json:"totalSpent"` // 分
-	Over             int64       `json:"over"`       // 分
-	Threshold        int         `json:"threshold"`
-	Calendar         []dayCell   `json:"calendar"`
-	Strict           bool        `json:"strict"`
-	Deadline         string      `json:"deadline"`
-	AbandonedOn      string      `json:"abandonedOn,omitempty"`
-	FailedOn         string      `json:"failedOn,omitempty"`
-	FailedSpent      int64       `json:"failedSpent,omitempty"`
-	FailedUnlocked   int64       `json:"failedUnlocked,omitempty"`
-	FailedTotalQuota int64       `json:"failedTotalQuota,omitempty"`
-	FailedCeiling    int64       `json:"failedCeiling,omitempty"`
-	SubmissionState  string      `json:"submissionState"`
-	OwnerAccount     string      `json:"ownerAccount,omitempty"`
-	OwnerName        string      `json:"ownerName,omitempty"`
-	Pledge           *pledgeView `json:"pledge,omitempty"`
-	PledgeWithdrawn  bool        `json:"pledgeWithdrawn,omitempty"`
-	Mutual           bool        `json:"mutual,omitempty"`
-	PendingApprovals int         `json:"pendingApprovals,omitempty"`
+	Title            string         `json:"title"`
+	StartDate        string         `json:"startDate"`
+	PeriodDays       int            `json:"periodDays"`
+	CheckinDays      int            `json:"checkinDays"`
+	FullDays         int            `json:"fullDays"`
+	Elapsed          int            `json:"elapsed"`
+	Completion       int            `json:"completionRate"`
+	Unlocked         int64          `json:"unlocked"`   // 分
+	Cap              int64          `json:"cap"`        // 分
+	TotalQuota       int64          `json:"totalQuota"` // 分
+	Earned           int64          `json:"earned"`     // 分
+	Possible         int64          `json:"possible"`   // 分
+	TodayEarned      int64          `json:"todayEarned"`
+	TodayPending     int64          `json:"todayPending"`
+	TodayPossible    int64          `json:"todayPossible"`
+	Goals            []goalView     `json:"goals"`
+	Status           string         `json:"status"`
+	Verdict          string         `json:"verdict"`
+	TotalSpent       int64          `json:"totalSpent"` // 分
+	Over             int64          `json:"over"`       // 分
+	Threshold        int            `json:"threshold"`
+	Calendar         []dayCell      `json:"calendar"`
+	Strict           bool           `json:"strict"`
+	Deadline         string         `json:"deadline"`
+	AbandonedOn      string         `json:"abandonedOn,omitempty"`
+	FailedOn         string         `json:"failedOn,omitempty"`
+	FailedSpent      int64          `json:"failedSpent,omitempty"`
+	FailedUnlocked   int64          `json:"failedUnlocked,omitempty"`
+	FailedTotalQuota int64          `json:"failedTotalQuota,omitempty"`
+	FailedCeiling    int64          `json:"failedCeiling,omitempty"`
+	SubmissionState  string         `json:"submissionState"`
+	OwnerAccount     string         `json:"ownerAccount,omitempty"`
+	OwnerName        string         `json:"ownerName,omitempty"`
+	Pledge           *pledgeView    `json:"pledge,omitempty"`
+	PledgeWithdrawn  bool           `json:"pledgeWithdrawn,omitempty"`
+	Mutual           bool           `json:"mutual,omitempty"`
+	PendingApprovals int            `json:"pendingApprovals,omitempty"`
+	DayGoals         []dayGoalsView `json:"dayGoals,omitempty"`
 }
 
 // buildSharedView 汇总一份只读合约视图，匿名链接与好友监督共用。
-func buildSharedView(contractID int64) (*sharedView, error) {
+// viewerID 为登录查看者（匿名链接为 0），仅用于标记待审批打卡是否可由其处理。
+func buildSharedView(contractID, viewerID int64) (*sharedView, error) {
 	var userID int64
 	if err := db.QueryRow("SELECT user_id FROM contracts WHERE id = ?", contractID).Scan(&userID); err != nil {
 		return nil, err
@@ -178,6 +234,20 @@ func buildSharedView(contractID int64) (*sharedView, error) {
 	if err != nil && err != sql.ErrNoRows {
 		return nil, err
 	}
+
+	goals, err := loadGoals(contractID)
+	if err != nil {
+		return nil, err
+	}
+	records, err := loadCheckinRecords(contractID)
+	if err != nil {
+		return nil, err
+	}
+	dates := make([]string, 0, len(view.Calendar))
+	for _, cell := range view.Calendar {
+		dates = append(dates, cell.Date)
+	}
+	out.DayGoals = buildDayGoalViews(dates, goals, records, viewerID, todayDate())
 	return out, nil
 }
 
@@ -196,7 +266,7 @@ func handleSharedView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	out, err := buildSharedView(contractID)
+	out, err := buildSharedView(contractID, 0)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "读取合约失败")
 		return
@@ -587,7 +657,7 @@ func handleSupervisedView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	out, err := buildSharedView(contractID)
+	out, err := buildSharedView(contractID, me)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "读取合约失败")
 		return
