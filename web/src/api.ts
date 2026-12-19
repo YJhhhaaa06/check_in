@@ -4,6 +4,7 @@ export interface Goal {
   dailyQuota: number
   activeToday: boolean
   checkedToday: boolean
+  todayStatus?: string
   doneDays: number
   pastDays: number
   pendingFrom?: string
@@ -20,6 +21,7 @@ export interface DayCell {
   done: boolean
   partial: boolean
   missed: boolean
+  pending?: number
 }
 
 export interface Pledge {
@@ -33,6 +35,100 @@ export interface Supervisor {
   id: number
   account: string
   name: string
+}
+
+export interface MutualUser {
+  id: number
+  account: string
+  name: string
+}
+
+export interface ContractMutual {
+  id: number
+  status: string
+  partner: MutualUser
+  effectiveFrom?: string
+  effectiveTo?: string
+}
+
+export interface MutualInvite {
+  id: number
+  direction: 'incoming' | 'outgoing'
+  user: MutualUser
+  myContractId: number
+  myContractTitle: string
+  otherContractId: number
+  otherContractTitle: string
+  createdAt: number
+}
+
+export interface MutualCurrent {
+  id: number
+  status: string
+  partner: MutualUser
+  partnerContractId: number
+  partnerContractTitle: string
+  partnerContractStatus: string
+  effectiveFrom?: string
+  effectiveTo?: string
+  pendingForMe: number
+  pendingForPartner: number
+}
+
+export interface MutualView {
+  incoming: MutualInvite[]
+  outgoing: MutualInvite[]
+  current?: MutualCurrent
+  pendingForMe: number
+}
+
+export interface PendingApprovalItem {
+  id: number
+  goalKey: string
+  goalName: string
+  quota: number
+  resubmitCount: number
+  submittedAt: number
+}
+
+export interface PendingApprovalGroup {
+  contractId: number
+  contractTitle: string
+  owner: MutualUser
+  date: string
+  lastConfirmDate: string
+  items: PendingApprovalItem[]
+}
+
+export interface PendingApprovals {
+  groups: PendingApprovalGroup[]
+  total: number
+}
+
+export interface DecideResult {
+  ok: boolean
+  approved: number
+  rejected: number
+}
+
+export interface DayGoal {
+  key: string
+  name: string
+  quota: number
+  status: string
+  checkinId?: number
+  resubmitCount?: number
+  canDecide?: boolean
+}
+
+export interface DayGoals {
+  date: string
+  goals: DayGoal[]
+}
+
+export interface DecideItem {
+  id: number
+  decision: 'approved' | 'rejected'
 }
 
 export interface Contract {
@@ -66,13 +162,16 @@ export interface Contract {
   elapsed: number
   finishedDays: number
   todayEarned: number
+  todayPending: number
   todayPossible: number
+  pendingCount: number
   ledgerTotal: number
   finalCeiling: number
   goals: Goal[]
   calendar: DayCell[]
   pledge?: Pledge
   supervisors: Supervisor[]
+  mutual?: ContractMutual
 }
 
 export interface GoalInput {
@@ -154,6 +253,7 @@ export interface ContractShare {
   account: string
   name: string
   shared: boolean
+  mutual?: boolean
 }
 
 export interface SupervisedItem {
@@ -166,6 +266,8 @@ export interface SupervisedItem {
   ownerName: string
   submissionState: string
   deadline: string
+  mutual?: boolean
+  pendingApprovals?: number
 }
 
 export interface MessageItem {
@@ -504,6 +606,36 @@ export const api = {
     request<{ token: string }>(`/api/contracts/${id}/supervisor`, { method: 'POST' }),
 
   getShared: (token: string) => request<SharedView>(`/api/share/${token}`),
+
+  getMutual: () => request<MutualView>('/api/mutual'),
+
+  inviteMutual: (friendId: number) =>
+    request<{ id: number; status: string }>('/api/mutual/invites', {
+      method: 'POST',
+      body: JSON.stringify({ friendId }),
+    }),
+
+  acceptMutualInvite: (id: number) =>
+    request<{ ok: boolean; effectiveFrom?: string }>(`/api/mutual/invites/${id}/accept`, {
+      method: 'POST',
+    }),
+
+  declineMutualInvite: (id: number) =>
+    request<{ ok: boolean }>(`/api/mutual/invites/${id}/decline`, { method: 'POST' }),
+
+  cancelMutualInvite: (id: number) =>
+    request<{ ok: boolean }>(`/api/mutual/invites/${id}`, { method: 'DELETE' }),
+
+  endMutual: () =>
+    request<{ ok: boolean; effectiveTo?: string }>('/api/mutual/end', { method: 'POST' }),
+
+  getPendingApprovals: () => request<PendingApprovals>('/api/mutual/pending'),
+
+  decideCheckins: (items: DecideItem[]) =>
+    request<DecideResult>('/api/mutual/checkins/decisions', {
+      method: 'POST',
+      body: JSON.stringify({ items }),
+    }),
 }
 
 export interface SharedView {
@@ -521,6 +653,7 @@ export interface SharedView {
   pledgeWithdrawn?: boolean
   possible: number
   todayEarned: number
+  todayPending?: number
   todayPossible: number
   goals: Goal[]
   status: string
@@ -540,6 +673,9 @@ export interface SharedView {
   calendar: DayCell[]
   ownerAccount?: string
   ownerName?: string
+  mutual?: boolean
+  pendingApprovals?: number
+  dayGoals?: DayGoals[]
 }
 
 export type Verdict = 'pass' | 'overspend' | 'low_completion' | 'both'

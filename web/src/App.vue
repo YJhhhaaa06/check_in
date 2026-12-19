@@ -590,6 +590,7 @@ onBeforeUnmount(() => {
             @updated="onUpdated"
             @open-friends="tab = 'friends'"
             @create-new="creating = true"
+            @open-supervised="(id) => (supervisedId = id)"
           />
 
           <div v-if="history.length" class="border-t border-zinc-200 pt-4">

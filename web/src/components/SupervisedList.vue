@@ -24,9 +24,7 @@ onMounted(async () => {
   <section class="space-y-5">
     <div>
       <h2 class="text-base font-semibold tracking-tight">我监督的</h2>
-      <p class="mt-1 text-xs leading-relaxed text-zinc-500">
-        好友分享给你的合约。只读，不能打卡或对账。
-      </p>
+      <p class="mt-1 text-xs text-zinc-500">好友分享与互相监督的合约。</p>
     </div>
 
     <p v-if="loading" class="text-sm text-zinc-500">加载中…</p>
@@ -35,7 +33,7 @@ onMounted(async () => {
       v-else-if="!items.length"
       class="rounded-xl bg-white px-4 py-6 text-center text-sm text-zinc-400"
     >
-      还没有人把合约分享给你。
+      还没有监督中的合约。
     </p>
     <div v-else class="space-y-3">
       <button
@@ -59,7 +57,18 @@ onMounted(async () => {
             {{ stateLabel(item.submissionState) }}
           </span>
         </div>
-        <p class="mt-3 text-xs text-zinc-400">
+        <div v-if="item.mutual" class="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+          <span class="rounded-full bg-zinc-900 px-2 py-0.5 font-medium text-white">
+            互相监督
+          </span>
+          <span
+            v-if="item.pendingApprovals"
+            class="rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-700"
+          >
+            {{ item.pendingApprovals }} 项待审批
+          </span>
+        </div>
+        <p class="mt-2 text-xs text-zinc-400">
           {{ item.startDate }} 起，共 {{ item.periodDays }} 天
           <span v-if="item.submissionState !== 'active' && item.submissionState !== 'failed'">
             · 截止 {{ item.deadline }}

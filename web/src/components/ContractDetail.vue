@@ -5,18 +5,24 @@ import { yuan } from '../lib/money'
 import { stateHint, stateLabel, stateTone } from '../lib/state'
 import EditContractModal from './EditContractModal.vue'
 import LedgerCard from './LedgerCard.vue'
+import MutualPanel from './MutualPanel.vue'
 import PledgeCard from './PledgeCard.vue'
 import SettlementPanel from './SettlementPanel.vue'
 import SharePanel from './SharePanel.vue'
 import SheetModal from './SheetModal.vue'
 
-type MenuView = 'root' | 'ledger' | 'pledge' | 'supervisors' | 'strict'
+type MenuView = 'root' | 'ledger' | 'pledge' | 'supervisors' | 'mutual' | 'strict'
 
 const props = defineProps<{
   contract: Contract
   authenticated: boolean
 }>()
-const emit = defineEmits<{ updated: [Contract]; openFriends: []; createNew: [] }>()
+const emit = defineEmits<{
+  updated: [Contract]
+  openFriends: []
+  createNew: []
+  openSupervised: [number]
+}>()
 
 const submitting = ref(false)
 const error = ref('')
@@ -59,6 +65,8 @@ const menuTitle = computed(() => {
       return '承诺资料'
     case 'supervisors':
       return props.authenticated ? '监督者' : '只读链接'
+    case 'mutual':
+      return '互相监督'
     case 'strict':
       return '严格模式'
     default:
@@ -163,12 +171,75 @@ const pct = computed(() =>
 
 const activeGoals = computed(() => props.contract.goals.filter((g) => g.activeToday))
 const pendingGoals = computed(() => props.contract.goals.filter((g) => !!g.pendingFrom))
-const unchecked = computed(() => activeGoals.value.filter((g) => !g.checkedToday))
-const checkedCount = computed(() => activeGoals.value.filter((g) => g.checkedToday).length)
-const allChecked = computed(
-  () => activeGoals.value.length > 0 && unchecked.value.length === 0,
+// 今天落在互相监督有效区间内（认输后不再审批）时，提交的打卡先进入待确认。
+const mutualToday = computed(() => {
+  if (props.contract.status === 'failed') return false
+  const m = props.contract.mutual
+  if (!m) return false
+  const t = localDate()
+  if (m.effectiveFrom && t < m.effectiveFrom) return false
+  return !m.effectiveTo || t <= m.effectiveTo
+})
+const partnerName = computed(() => {
+  const p = props.contract.mutual?.partner
+  return p ? p.name || p.account : '对方'
+})
+const newGoals = computed(() => activeGoals.value.filter((g) => goalStatus(g) === ''))
+const pendingToday = computed(
+  () => activeGoals.value.filter((g) => goalStatus(g) === 'pending').length,
 )
+const rejectedToday = computed(
+  () => activeGoals.value.filter((g) => goalStatus(g) === 'rejected').length,
+)
+const checkedCount = computed(
+  () => activeGoals.value.filter((g) => goalStatus(g) === 'approved').length,
+)
+const allChecked = computed(
+  () =>
+    activeGoals.value.length > 0 &&
+    activeGoals.value.every((g) =>
+      ['approved', 'pending', 'expired'].includes(goalStatus(g)),
+    ),
+)
+const mutualMenuHint = computed(() => {
+  const m = props.contract.mutual
+  if (props.contract.pendingCount > 0) return `${props.contract.pendingCount} 项待确认`
+  if (!m) return '未开启'
+  if (m.status === 'ended') return '今日仍有效'
+  if (m.effectiveFrom && localDate() < m.effectiveFrom) return '明日生效'
+  return '生效中'
+})
 const dailyQuota = computed(() => activeGoals.value.reduce((s, g) => s + g.dailyQuota, 0))
+
+function goalStatus(g: Goal) {
+  return g.todayStatus || (g.checkedToday ? 'approved' : '')
+}
+
+function goalDisabled(g: Goal) {
+  if (!isRunning.value || submitting.value) return true
+  const s = goalStatus(g)
+  if (s === 'expired') return true
+  // 互相监督下已确认的打卡不可撤回；自打卡的已通过目标仍可点一下撤销。
+  if (mutualToday.value && s === 'approved') return true
+  return false
+}
+
+function goalCircleClass(g: Goal) {
+  const s = goalStatus(g)
+  if (s === 'approved') return 'border-zinc-900 bg-zinc-900 text-white'
+  if (s === 'pending') return 'border-amber-500 bg-amber-50 text-amber-600'
+  if (s === 'rejected') return 'border-red-500 bg-red-50 text-red-600'
+  if (s === 'expired') return 'border-zinc-200 bg-zinc-100 text-zinc-400'
+  return 'border-zinc-300 text-transparent'
+}
+
+function goalMark(g: Goal) {
+  const s = goalStatus(g)
+  if (s === 'pending') return '…'
+  if (s === 'rejected') return '✕'
+  if (s === 'expired') return '–'
+  return '✓'
+}
 
 function openMenu() {
   error.value = ''
@@ -249,6 +320,11 @@ function onLedgerChanged(total: number) {
 
 function cellClass(d: DayCell) {
   if (d.done) return 'bg-zinc-900 text-white'
+  if (d.pending) {
+    return d.isToday
+      ? 'bg-amber-100 text-amber-700 ring-2 ring-inset ring-amber-400'
+      : 'bg-amber-100 text-amber-700'
+  }
   if (d.isToday) return 'bg-white text-zinc-900 ring-2 ring-inset ring-zinc-900'
   if (d.partial) return 'bg-zinc-400 text-white'
   if (d.missed) return 'bg-red-50 text-red-500'
@@ -256,13 +332,16 @@ function cellClass(d: DayCell) {
 }
 
 async function toggleGoal(g: Goal) {
-  if (!isRunning.value || submitting.value) return
+  if (goalDisabled(g)) return
   error.value = ''
   submitting.value = true
   try {
-    const c = g.checkedToday
-      ? await api.cancelCheckin(props.contract.id, g.key)
-      : await api.checkin(props.contract.id, [g.key])
+    const s = goalStatus(g)
+    // 已通过 / 待确认点一下是撤销；被驳回或未提交点一下是提交（重交）。
+    const c =
+      s === 'approved' || s === 'pending'
+        ? await api.cancelCheckin(props.contract.id, g.key)
+        : await api.checkin(props.contract.id, [g.key])
     emit('updated', c)
   } catch (e) {
     error.value = (e as Error).message
@@ -272,13 +351,13 @@ async function toggleGoal(g: Goal) {
 }
 
 async function checkAll() {
-  if (!isRunning.value || submitting.value || !unchecked.value.length) return
+  if (!isRunning.value || submitting.value || !newGoals.value.length) return
   error.value = ''
   submitting.value = true
   try {
     const c = await api.checkin(
       props.contract.id,
-      unchecked.value.map((g) => g.key),
+      newGoals.value.map((g) => g.key),
     )
     emit('updated', c)
   } catch (e) {
@@ -286,6 +365,20 @@ async function checkAll() {
   } finally {
     submitting.value = false
   }
+}
+
+async function onMutualChanged() {
+  try {
+    const c = await api.getContract(props.contract.id)
+    emit('updated', c)
+  } catch {
+    // 保留当前视图
+  }
+}
+
+function onMutualOpenSupervised(id: number) {
+  closeMenu()
+  emit('openSupervised', id)
 }
 
 async function extend() {
@@ -614,24 +707,29 @@ async function confirmConcede() {
           已完成 {{ checkedCount }}/{{ activeGoals.length }}
         </span>
       </div>
+      <p v-if="isRunning && mutualToday && !isConceded" class="-mt-1 mb-2 text-xs text-amber-600">
+        <template v-if="pendingToday > 0">
+          {{ pendingToday }} 项待 {{ partnerName }} 确认
+          <template v-if="contract.todayPending">
+            · ¥{{ yuan(contract.todayPending) }}
+          </template>
+        </template>
+        <template v-else>互相监督中，打卡需 {{ partnerName }} 确认。</template>
+      </p>
       <div class="space-y-2">
         <button
           v-for="g in activeGoals"
           :key="g.key"
           type="button"
           class="flex w-full items-center gap-3 rounded-xl bg-white px-4 py-3 text-left transition disabled:opacity-60"
-          :disabled="!isRunning || submitting"
+          :disabled="goalDisabled(g)"
           @click="toggleGoal(g)"
         >
           <span
             class="flex h-5 w-5 flex-none items-center justify-center rounded-full border text-[11px]"
-            :class="
-              g.checkedToday
-                ? 'border-zinc-900 bg-zinc-900 text-white'
-                : 'border-zinc-300 text-transparent'
-            "
+            :class="goalCircleClass(g)"
           >
-            ✓
+            {{ goalMark(g) }}
           </span>
           <span class="min-w-0 flex-1">
             <span class="block truncate text-sm text-zinc-800">{{ g.name }}</span>
@@ -642,8 +740,23 @@ async function confirmConcede() {
               </template>
             </span>
           </span>
-          <span v-if="g.endsToday" class="shrink-0 text-[11px] text-amber-600">
-            明天起不再要求
+          <span class="flex shrink-0 flex-col items-end gap-0.5">
+            <span v-if="g.endsToday" class="text-[11px] text-amber-600">明天起不再要求</span>
+            <span
+              v-if="mutualToday && goalStatus(g) === 'pending'"
+              class="text-[11px] text-amber-600"
+            >
+              待确认
+            </span>
+            <span
+              v-else-if="mutualToday && goalStatus(g) === 'rejected'"
+              class="text-[11px] text-red-500"
+            >
+              已驳回 · 点按重交
+            </span>
+            <span v-else-if="goalStatus(g) === 'expired'" class="text-[11px] text-zinc-400">
+              已失效
+            </span>
           </span>
         </button>
       </div>
@@ -668,7 +781,7 @@ async function confirmConcede() {
       </div>
 
       <button
-        v-if="isRunning && !allChecked && activeGoals.length"
+        v-if="isRunning && !allChecked && newGoals.length"
         type="button"
         :disabled="submitting"
         class="mt-3 w-full rounded-xl bg-zinc-900 py-3.5 text-base font-medium text-white transition disabled:opacity-30"
@@ -676,14 +789,25 @@ async function confirmConcede() {
       >
         {{
           submitting
-            ? '打卡中…'
+            ? (mutualToday ? '提交中…' : '打卡中…')
             : isConceded
               ? '全部完成（仅记录）'
-              : `全部完成，解锁 ¥${yuan(contract.todayPossible - contract.todayEarned)}`
+              : mutualToday
+                ? '全部完成，提交确认'
+                : `全部完成，解锁 ¥${yuan(contract.todayPossible - contract.todayEarned)}`
         }}
       </button>
       <p v-else-if="isRunning && allChecked" class="mt-3 text-center text-xs text-zinc-400">
-        今天已全部完成，点目标可撤销。
+        <template v-if="mutualToday">
+          {{ pendingToday > 0 ? `已提交，等待 ${partnerName} 确认。` : '今天已全部确认。' }}
+        </template>
+        <template v-else>今天已全部完成，点目标可撤销。</template>
+      </p>
+      <p
+        v-else-if="isRunning && rejectedToday > 0"
+        class="mt-3 text-center text-xs text-red-500"
+      >
+        有 {{ rejectedToday }} 项被驳回，点目标可重新提交。
       </p>
       <p
         v-else-if="contract.status === 'settled'"
@@ -743,6 +867,9 @@ async function confirmConcede() {
           {{ Number(d.date.slice(8, 10)) }}
         </div>
       </div>
+      <p v-if="contract.pendingCount > 0" class="mt-3 text-xs leading-relaxed text-amber-600">
+        浅黄色为待确认的打卡。
+      </p>
       <p v-if="isConceded" class="mt-3 text-xs leading-relaxed text-zinc-400">
         认输后打卡只记录，不再解锁额度。
       </p>
@@ -833,6 +960,18 @@ async function confirmConcede() {
               <template v-if="authenticated">
                 {{ contract.supervisors.length ? `${contract.supervisors.length} 位` : '未分享' }}
               </template>
+              <span class="text-zinc-300">›</span>
+            </span>
+          </button>
+          <button
+            v-if="authenticated && (isEditable || contract.mutual)"
+            type="button"
+            class="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm text-zinc-800 active:bg-zinc-50"
+            @click="menuView = 'mutual'"
+          >
+            互相监督
+            <span class="flex shrink-0 items-center gap-1 text-xs text-zinc-400">
+              {{ mutualMenuHint }}
               <span class="text-zinc-300">›</span>
             </span>
           </button>
@@ -948,6 +1087,15 @@ async function confirmConcede() {
           </div>
           <p v-if="error" class="mt-2 text-xs text-red-600">{{ error }}</p>
         </div>
+      </div>
+
+      <div v-else-if="menuView === 'mutual'" class="p-5 pt-4">
+        <MutualPanel
+          :contract="contract"
+          :authenticated="authenticated"
+          @changed="onMutualChanged"
+          @open-supervised="onMutualOpenSupervised"
+        />
       </div>
 
       <div v-else-if="menuView === 'strict'" class="p-5 pt-4">

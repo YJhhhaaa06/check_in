@@ -103,7 +103,15 @@ watch(
           class="flex items-center justify-between gap-3 rounded-xl bg-white px-4 py-3"
         >
           <div class="min-w-0">
-            <p class="truncate text-sm">{{ row.name || row.account }}</p>
+            <p class="flex min-w-0 items-center gap-1.5 text-sm">
+              <span class="truncate">{{ row.name || row.account }}</span>
+              <span
+                v-if="row.mutual"
+                class="shrink-0 rounded-full bg-zinc-900 px-1.5 py-0.5 text-[10px] font-medium text-white"
+              >
+                互相监督
+              </span>
+            </p>
             <p class="truncate text-xs text-zinc-400">{{ row.account }}</p>
           </div>
           <button
