@@ -661,6 +661,7 @@ func handleSendChatMessage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "发送消息失败")
 		return
 	}
+	publishMessageCreated(me, peerID, convID, peer, views[0])
 	writeJSON(w, http.StatusCreated, map[string]any{"message": views[0]})
 }
 
@@ -797,5 +798,6 @@ func handleRecallChatMessage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "撤回失败")
 		return
 	}
+	publishMessageRecalled(me, peerID, convID, msgID, now.Unix())
 	writeJSON(w, http.StatusOK, map[string]any{"message": views[0]})
 }

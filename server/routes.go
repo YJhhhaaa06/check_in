@@ -29,6 +29,7 @@ func registerRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/conversations/{peerId}/messages", requireUser(http.HandlerFunc(handleSendChatMessage)))
 	mux.Handle("POST /api/conversations/{peerId}/read", requireUser(http.HandlerFunc(handleReadConversation)))
 	mux.Handle("POST /api/conversations/{peerId}/messages/{id}/recall", requireUser(http.HandlerFunc(handleRecallChatMessage)))
+	mux.Handle("GET /api/events", requireUser(http.HandlerFunc(handleEvents)))
 	mux.Handle("GET /api/messages", requireUser(http.HandlerFunc(handleListThreads)))
 	mux.Handle("GET /api/messages/{peerId}", requireUser(http.HandlerFunc(handleGetThread)))
 	mux.Handle("POST /api/messages/{peerId}/read", requireUser(http.HandlerFunc(handleReadThread)))
