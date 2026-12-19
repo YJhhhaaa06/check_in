@@ -160,7 +160,7 @@ async function remove(date: string) {
       <div class="min-w-0">
         <h2 class="text-sm font-medium text-zinc-700">手记</h2>
         <p class="mt-1 text-xs leading-relaxed text-zinc-400">
-          不传账单，也能看到自己有没有花超。手记存在你的账号里，只有你能看到；只做反馈，不作为违约依据，监督者看不到。
+          只有你能看到，只做反馈，不作为违约依据。
         </p>
       </div>
       <button
@@ -199,16 +199,14 @@ async function remove(date: string) {
     >
       <template v-if="unrecoverable">
         <span class="font-medium text-red-600">已无法追回。</span>
-        按当前手记，即使之后每天全勤，最多也只能到 ¥{{ yuan(ceiling) }}，还差
-        ¥{{ yuan(-distance) }}。
+        之后全勤最多到 ¥{{ yuan(ceiling) }}，还差 ¥{{ yuan(-distance) }}。
       </template>
       <template v-else-if="overdraft">
         <span class="font-medium text-amber-600">当前透支 ¥{{ yuan(-balance) }}。</span>
-        最终可解锁上限 ¥{{ yuan(ceiling) }}，之后全勤还能花 ¥{{ yuan(distance) }}。
+        可解锁上限 ¥{{ yuan(ceiling) }}，之后全勤还能花 ¥{{ yuan(distance) }}。
       </template>
       <template v-else>
-        最终可解锁上限 ¥{{ yuan(ceiling) }}；按当前支出，之后全勤还能花
-        ¥{{ yuan(distance) }}。
+        可解锁上限 ¥{{ yuan(ceiling) }}，之后全勤还能花 ¥{{ yuan(distance) }}。
       </template>
     </div>
 
@@ -245,12 +243,10 @@ async function remove(date: string) {
         />
       </div>
       <p class="mt-1 text-[11px] leading-relaxed text-zinc-400">
-        <template v-if="formMode === 'edit'">
-          保存会覆盖当天总额；要删除请用列表里的「删除」。
-        </template>
+        <template v-if="formMode === 'edit'">保存会覆盖当天总额。</template>
         <template v-else>
           同一天再记一笔会累加<template v-if="formExisting">（当天已有
-            ¥{{ yuan(formExisting.amount) }}）</template>；房租、医疗、帮朋友垫付不用记。
+            ¥{{ yuan(formExisting.amount) }}）</template>。
         </template>
       </p>
       <div class="mt-2 flex justify-end gap-2">
@@ -298,8 +294,6 @@ async function remove(date: string) {
         </button>
       </li>
     </ul>
-    <p v-else-if="editable" class="mt-3 text-xs text-zinc-400">
-      还没有手记。先记今天花了多少，就能看到余额。
-    </p>
+    <p v-else-if="editable" class="mt-3 text-xs text-zinc-400">还没有手记。</p>
   </section>
 </template>

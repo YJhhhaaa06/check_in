@@ -310,7 +310,7 @@ async function approveAll() {
           v-else-if="data.pledgeWithdrawn"
           class="mt-4 rounded-xl bg-white px-4 py-3 text-xs leading-relaxed text-zinc-400"
         >
-          承诺资料已随和平退出收回，不再展示当前版本。
+          承诺资料已随和平退出收回。
         </p>
 
         <div v-if="selectedDay" class="mt-7">
@@ -410,7 +410,7 @@ async function approveAll() {
         </div>
 
         <p class="mt-8 text-xs leading-relaxed text-zinc-400">
-          这里只显示完成情况和违约结果。消费明细、每一笔花在哪里，不会展示给任何人，包括你。
+          只展示完成情况与违约结果，不展示消费明细。
         </p>
       </template>
     </div>

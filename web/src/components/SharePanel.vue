@@ -74,10 +74,8 @@ watch(
     <div>
       <h2 class="text-sm font-medium text-zinc-700">监督者</h2>
       <p class="mt-1 text-xs leading-relaxed text-zinc-400">
-        <template v-if="editable">
-          被分享的好友可以查看打卡、额度与对账结果，看不到消费明细。可随时撤销。
-        </template>
-        <template v-else>合约已结束，监督者名单只读展示。</template>
+        <template v-if="editable">好友可查看打卡与对账结果，看不到消费明细，可随时撤销。</template>
+        <template v-else>合约已结束，名单只读。</template>
       </p>
     </div>
 
@@ -85,7 +83,7 @@ watch(
       <p v-if="loading" class="text-xs text-zinc-400">加载中…</p>
       <p v-else-if="error && !rows.length" class="text-sm text-red-600">{{ error }}</p>
       <p v-else-if="!rows.length" class="rounded-xl bg-white px-4 py-4 text-xs text-zinc-400">
-        还没有好友。先去
+        还没有好友，先去
         <button
           type="button"
           class="font-medium text-zinc-900 underline underline-offset-2"
@@ -93,7 +91,7 @@ watch(
         >
           好友页
         </button>
-        添加，再回来分享。
+        添加。
       </p>
       <div v-else class="space-y-2">
         <p v-if="error" class="text-sm text-red-600">{{ error }}</p>

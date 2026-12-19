@@ -470,19 +470,19 @@ async function confirmConcede() {
           {{ isConceded ? '提前退出合约' : '和平退出合约' }}
         </h2>
         <p v-if="isConceded" class="mt-2 text-xs leading-relaxed text-zinc-500">
-          合约会标记为提前退出：今天仍是最后一天，明天起不再打卡，次日可开新合约。
-          已认输记录与冻结额度保留；不会通知监督者，承诺资料继续向监督者展示。此操作不可撤销。
+          今天仍是最后一天，明天起不再打卡，次日可开新合约。已认输记录与冻结额度保留，
+          不通知监督者，承诺资料仍向监督者展示。此操作不可撤销。
         </p>
         <p v-else class="mt-2 text-xs leading-relaxed text-zinc-500">
-          合约会在今天结束后终止，不能恢复。所有监督者会收到一条 critical
-          通知；承诺资料不会推送，并从监督者页收回。历史打卡、完成率和已解锁额度保持冻结。
+          今天结束后终止，不能恢复。监督者会收到 critical 通知，承诺资料从监督者页收回，
+          历史记录与额度冻结。
         </p>
         <textarea
           v-if="!isConceded"
           v-model="abandonReason"
           rows="3"
           maxlength="200"
-          placeholder="想对监督者说的话（可选，默认：因为各种原因，我不玩了）"
+          placeholder="想对监督者说的话（可选）"
           class="mt-3 w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm text-zinc-800 outline-none focus:border-zinc-400"
         />
         <p v-if="error" class="mt-2 text-xs text-red-600">{{ error }}</p>
@@ -514,10 +514,8 @@ async function confirmConcede() {
       <div class="w-full max-w-md rounded-2xl bg-white p-5">
         <h2 class="text-base font-semibold text-zinc-900">主动认输</h2>
         <p class="mt-2 text-xs leading-relaxed text-zinc-500">
-          按你的手记，即使之后每天全勤也追不回。认输后财务口径冻结，不再解锁额度；
-          目标、承诺资料、监督者和延期都不能再改；打卡仍可继续到周期结束。
-          所有已分享的监督者会收到一条 critical 通知，附上最新版承诺图片（如果有）。
-          此操作不可撤销。
+          按手记即使之后全勤也追不回。认输后额度冻结、设定不可再改，打卡可继续到周期结束。
+          监督者会收到 critical 通知并附最新承诺图片。此操作不可撤销。
         </p>
         <div class="mt-3 space-y-1 rounded-xl bg-zinc-50 px-3 py-2 text-xs text-zinc-600">
           <div class="flex justify-between">

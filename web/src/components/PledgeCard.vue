@@ -87,7 +87,7 @@ async function save() {
 
     <template v-if="!editing">
       <p v-if="!pledge" class="mt-2 text-xs leading-relaxed text-zinc-400">
-        还没有承诺资料。写一句当初为什么立这个约，监督者能看到。
+        还没有承诺资料，监督者能看到这里。
       </p>
       <template v-else>
         <p v-if="pledge.text" class="mt-2 whitespace-pre-line text-sm leading-relaxed text-zinc-700">
@@ -125,10 +125,10 @@ async function save() {
       </label>
 
       <p v-if="confirming" class="rounded-lg bg-red-50 px-3 py-2 text-xs leading-relaxed text-red-600">
-        修改会通知监督者，并永久保留修改前的版本。确定要改吗？
+        修改会通知监督者并保留旧版本，确定？
       </p>
       <p v-else-if="pledge" class="text-xs leading-relaxed text-amber-600">
-        修改会通知监督者，并保留旧版本。
+        修改会通知监督者并保留旧版本。
       </p>
       <p v-if="error" class="text-xs text-red-600">{{ error }}</p>
 
