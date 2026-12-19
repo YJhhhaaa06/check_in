@@ -55,11 +55,27 @@ npm run dev
 | 月预算回填 | 从未设置过月预算的用户，按现有合约的月度占用峰值回填 |
 | 消息会话补列 | `notifications` 增加 `severity` / `rule_kind` / `day` / `pledge_version`，`body` 扩成 TEXT；首次加 `severity` 时按类型回填一次（历史对账结果无法还原，一律 info）；上一版按天合并留下的 `group_key` / `item_count` / `counts` / `last_detail` 会被删除 |
 | 承诺资料 | 新建 `contract_pledges`，每次修改追加一版；图片落在 `UPLOAD_DIR` |
+| 好友与私聊表 | 新建 `friend_remarks` / `chat_conversations` / `chat_members` / `chat_messages`；只新增表，无旧数据回填 |
 
 ## 部署（未完成）
 
 - 目标形态：Go 单二进制 + nginx 反代；前端产物尚未 embed 进二进制（目前只 embed 了 `schema.sql`）。
 - nginx 需要为 `/s/*` 与 `/f/*` 配置 SPA fallback 到 `index.html`，否则刷新监督页 / 邀请页会 404。
+- 私聊 SSE 走 `/api/events`：nginx 必须关闭缓冲并放长读超时，否则事件会被缓冲或空闲断开；开发环境 Vite proxy 已实测可透传 SSE。
+
+```nginx
+location /api/events {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_read_timeout 3600s;
+    add_header X-Accel-Buffering no;
+}
+```
+
+- SSE hub 为**单实例进程内内存**实现：仅支持单个 Go 进程，多实例部署时事件不会跨实例广播；心跳 20 秒同时重新校验登录态，退出或改密后旧连接会在下一次心跳断开；慢连接缓冲满会被服务端关闭，由前端自动重连并补拉。
 
 ## 本地工具链
 

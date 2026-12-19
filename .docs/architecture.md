@@ -6,6 +6,7 @@
 
 - 后端：Go 1.27，单包 `main`，`net/http` 标准库路由，`database/sql` + 手写 SQL；不引入 ORM、repository/service 分层与 interface（D-28）。
 - 前端：Vue 3 + TypeScript + Vite，无路由库与状态库，标签页条件渲染；开发时 `/api` 代理到 8080。
+- 实时推送：私聊新消息与撤回走 SSE（`GET /api/events`），单实例进程内 hub；系统通知仍非实时推送（D-50）。
 - 账单：微信 xlsx 在前端用 SheetJS 解析，只把每日总额发给后端；交易明细不离开浏览器（D-10 / D-29）。
 - 部署形态：Go 单二进制 + MySQL；前端产物尚未 embed，见 [ops.md](ops.md)。
 
@@ -18,6 +19,7 @@
 | 社交 | `friend_requests` | pending / accepted / declined |
 | | `friendships` | 好友关系，双向各存一行 |
 | | `friend_invites` | 一次性邀请链接，7 天有效 |
+| | `friend_remarks` | 单向好友备注，主键 `(owner_id, target_id)`；仅设置者可见，不随解除好友删除 |
 | 合约 | `contracts` | 合约名、周期、起始日、初始额度、状态、严格模式、延期截止日、提前结束日 `abandoned_on`（和平退出或认输后提前退出）、认输快照 `failed_*` |
 | | `contract_goals` | 目标版本表，同一 `goal_key` 的多行是历史版本，生效区间不重叠 |
 | | `contract_events` | 里程碑去重 + 规则变更记录 |
@@ -26,7 +28,10 @@
 | 打卡与结算 | `checkins` | 唯一键 `(contract_id, goal_key, checkin_date)`；`quota` 是打卡当时的额度快照 |
 | | `settlements` | 每个合约一条，记录总支出、已解锁、完成率、判定 |
 | 手记 | `contract_ledger` | 每个合约每天一条手记总额，唯一键 `(contract_id, entry_date)`；仅所有者可见 |
-| 消息 | `notifications` | 一条消息对应一次事件；`actor_id` 决定它落在哪个会话（0 为系统通知），`day` 用于会话内按天分组，`rule_kind` 用于当天的改动汇总，`pledge_version` 用于附带承诺图片 |
+| 消息 | `notifications` | 系统通知：一条事件一行；`actor_id` 决定它落在哪个通知会话（0 为系统通知），`day` 用于会话内按天分组，`rule_kind` 用于当天的改动汇总，`pledge_version` 用于附带承诺图片 |
+| 私聊 | `chat_conversations` | 两人一条会话，`(user_low_id, user_high_id)` 唯一且 `low < high`；记录 `last_message_id`；永不删除 |
+| | `chat_members` | 每会话两行；`last_read_message_id` / `last_read_at` 记录各自已读位置 |
+| | `chat_messages` | 纯文本消息；`quote_message_id`、`recalled_at`（撤回后 `content` 为空串）、`client_msg_id` 幂等、UTC 时间；按 `id` 游标分页 |
 | 承诺资料 | `contract_pledges` | 每次修改追加一版，旧版本不删除；`image` 是本地文件名，文件在 `UPLOAD_DIR` 下 |
 
 建表与迁移在 `server/schema.sql` 与 `server/db.go`；启动时自动迁移的行为见 [ops.md](ops.md)。
@@ -114,7 +119,19 @@
 - 通知类型 `contract_failed`（critical），附最新版承诺图片；监督者视图带快照字段，不带手记。
 - 所有者合约视图返回 `supervisors`（来自 `contract_shares JOIN users`，不依赖当前好友关系是否仍存在）；`active` 时通过 `/shares` 管理好友分享，其余状态在详情页只读展示。
 
-## 八、代码组织
+## 八、好友与私聊
+
+- 展示名：从当前查看者视角按 `备注 > 当前全局昵称 > 账号` 动态解析，SQL 为 `COALESCE(NULLIF(fr.remark,''), NULLIF(u.name,''), COALESCE(u.account,''), '')` 并绑定 `fr.owner_id = 查看者`；不在消息里存名字快照。匿名页面回退昵称 / 账号；历史通知正文是快照，不改写。
+- 昵称与备注：trim 后 1–24 个字符（按 Unicode 码点），禁止控制字符；全局昵称不要求唯一；备注仅好友可设置，清除不要求仍是好友。
+- 会话：`(user_low_id, user_high_id)` 规范化唯一；加好友不建空会话，首次发送消息时在同一事务内创建会话与双方成员行；会话永不删除，解除好友后历史保留，重新加好友恢复原会话。
+- 消息：本期仅纯文本，trim 后非空且 ≤2000 字符；按 `id` 排序与游标分页（默认 30，最大 100）；发送限流 60 条 / 5 分钟 / 用户；`(conversation_id, sender_id, client_msg_id)` 唯一支持幂等重放。
+- 未读：`id > last_read_message_id`、`sender_id <> 自己`、`recalled_at IS NULL` 的消息数；自己发与已撤回不计；页面可见时打开会话或收到当前会话新消息才自动标已读；无对方已读回执。
+- 撤回与引用：仅发送者、服务端时间 2 分钟内（按秒级精度）；软撤回写 `recalled_at` 并清空 `content`；重复撤回幂等；引用只能指向同会话未撤回消息，不存原文快照，被引用消息撤回后引用处显示「原消息已撤回」；系统通知不参与。
+- 时间：`chat_*` 时间列存 UTC，Go 显式写入 UTC 字符串，读取用 `DATE_FORMAT` 后按 UTC 解析转 Unix 秒；不要直接扫进 `time.Time`（D-51）。
+- 实时：`GET /api/events` 推送 `message.created`（`conversationId`, `peer`, `message`）与 `message.recalled`（`conversationId`, `peerId`, `messageId`, `recalledAt`）；`peer` / `peerId` 均按接收者视角计算。单实例进程内 hub，20 秒心跳并重新校验登录态；慢连接缓冲满即关闭；只在事务提交后发布。
+- 前端：事件到达时当前会话按消息 ID 去重追加并（页面可见时）标已读，同时刷新会话列表与徽标；EventSource 永久关闭时按退避重建；重连成功或页面重新可见时补拉会话、当前会话与通知列表；刷新以最新一页为基准合并，保留本地撤回态与请求期间新增消息。
+
+## 九、代码组织
 
 | 路径 | 职责 |
 | --- | --- |
@@ -134,8 +151,12 @@
 | `server/notifications.go` | 站内通知与规则变更文案 |
 | `server/milestones.go` | 提交状态推导、里程碑扫描 |
 | `server/auth.go` | 账号、会话、游客身份 |
-| `server/friends.go` / `friend_invites.go` | 好友与邀请 |
-| `web/src/App.vue` | 标签页与合约切换 |
+| `server/profile.go` | 全局昵称修改、昵称 / 备注校验、展示名 SQL 片段 |
+| `server/friends.go` / `friend_invites.go` | 好友、邀请与解除 |
+| `server/remarks.go` | 好友备注设置 / 清除 |
+| `server/conversations.go` | 私聊会话与消息 REST（列表 / 历史 / 发送 / 已读 / 撤回 / 幂等 / 限流）、UTC 时间工具 |
+| `server/realtime.go` | SSE hub、`/api/events`、消息与撤回事件发布 |
+| `web/src/App.vue` | 标签页与合约切换、会话 / 通知入口、SSE 连接与补拉 |
 | `web/src/api.ts` | 类型与请求封装 |
 | `web/src/lib/` | 账单解析、金额格式化、状态文案 |
-| `web/src/components/` | 各功能面板（含 `LedgerCard.vue`） |
+| `web/src/components/` | 各功能面板（含 `LedgerCard.vue`、`ChatsView.vue`、`ChatThreadView.vue`、`NicknameModal.vue`） |
