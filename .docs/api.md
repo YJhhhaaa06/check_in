@@ -29,7 +29,7 @@
 | GET | `/api/notifications/{id}/pledge-image` | 通知附带的承诺图片，按通知收件人鉴权 |
 | GET | `/api/contracts` | 我的合约，按起始日倒序；不含 archived |
 | POST | `/api/contracts` | 创建合约（合约名 / 初始额度 / 周期 / 起始日 / 严格 / 目标列表） |
-| GET | `/api/contracts/{id}` | 合约详情（目标、日历、额度、提交状态） |
+| GET | `/api/contracts/{id}` | 合约详情（目标、日历、额度、提交状态、当前监督者 `supervisors`） |
 | PATCH | `/api/contracts/{id}` | 只改合约名 |
 | PUT | `/api/contracts/{id}/pledge` | 承诺资料存一版（multipart：`text` / `image` / `removeImage`），返回合约详情 |
 | GET | `/api/contracts/{id}/pledge/image` | 承诺图片，所有者或已分享监督者；`?version=` 取旧版 |
@@ -43,7 +43,7 @@
 | PUT | `/api/contracts/{id}/ledger/{date}` | 覆盖某天手记总额，仅进行中 |
 | DELETE | `/api/contracts/{id}/ledger/{date}` | 删除某天手记，仅进行中 |
 | POST | `/api/contracts/{id}/strict` | 开启严格模式；不能直接关闭，关闭只能走和平退出 |
-| POST | `/api/contracts/{id}/abandon` | 和平退出：今天仍是最后一天，明天起终止；通知监督者，不推送承诺资料 |
+| POST | `/api/contracts/{id}/abandon` | 和平退出：`active` 转 `abandoned` 并通知监督者；`failed` 只写提前退出标记，保持 `failed` 且不通知 |
 | POST | `/api/contracts/{id}/concede` | 主动认输；只在手记支出 > 最终可解锁上限时可用 |
 | POST | `/api/contracts/{id}/extension` | 使用一次延期，截止日 = 当天 + 7 |
 | POST | `/api/contracts/{id}/settlement` | 提交日总额：周期内（含结束日）为预对账，结束日次日起正式对账；和平退出只算到退出日 |
@@ -113,10 +113,12 @@
 
 - 条件：所有者、`active`、今天在周期内、手记合计 > `finalCeiling`。
 - 成功后合约进入 `failed`，写入 `failedOn`、`failedSpent`、`failedUnlocked`、`failedTotalQuota`、`failedCeiling`；不可撤销。
-- 之后：财务口径冻结（`unlocked/lost/finalCeiling` 不再变化），打卡仍可进行到周期结束；目标、承诺资料、监督者、延期、严格模式都不能再改；不能对账、不能和平退出。
+- 之后：财务口径冻结（`unlocked/lost/finalCeiling` 不再变化），打卡仍可进行到周期结束；目标、承诺资料、监督者、延期、严格模式都不能再改；不能对账。
+- 认输后仍可和平退出（提前退出）：`POST /api/contracts/{id}/abandon` 只写 `abandonedOn`，状态保持 `failed`；退出当天仍可打卡，次日起停止打卡并释放周期重叠，次日可开新合约；不通知监督者、不收回承诺资料、不恢复对账，月度预算占用仍截到认输日。
 - 所有当前监督者收到 `contract_failed` critical 通知，附最新版承诺图片；文案写明「按手记主动认输，不是账单对账结果」。
 - 监督者视图返回 `failedOn/failedSpent/failedUnlocked/failedTotalQuota/failedCeiling`，不返回日常手记；承诺资料继续展示（与和平退出相反）。
-- 月度预算占用截到认输日；周期重叠仍按原周期占满。
+- 月度预算占用截到认输日；未提前退出时周期重叠仍按原周期占满，提前退出后按 `abandonedOn` 释放。
+- 所有者合约视图始终返回 `supervisors: [{id, account, name}]`，按分享先后排序；`active` 时可用 `/shares` 增删监督者，结束后只读展示。
 
 ## 和平退出
 
@@ -128,6 +130,7 @@
 - 监督者保留只读访问；`GET /api/supervised/{id}` 不再返回 `pledge`，改为 `pledgeWithdrawn: true`；所有者仍能看到自己的资料。
 - 退出后不能增删目标、改额度、改合约名、改承诺资料、增删监督者、延期；严格模式不能直接关闭，唯一出口就是和平退出。
 - 最终对账从退出次日开放；只统计「起始日 → 退出日」，状态仍保持 `abandoned`，返回 `settled: true` / `verdict`。
+- 已认输（`failed`）合约调用本接口走提前退出分支：只写 `abandonedOn`、记录 `exited` 事件，状态保持 `failed`；不通知监督者，承诺资料不收回，月度预算仍截到认输日；周期重叠从退出次日起释放。
 
 ## 承诺资料
 

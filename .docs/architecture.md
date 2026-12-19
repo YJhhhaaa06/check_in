@@ -18,7 +18,7 @@
 | 社交 | `friend_requests` | pending / accepted / declined |
 | | `friendships` | 好友关系，双向各存一行 |
 | | `friend_invites` | 一次性邀请链接，7 天有效 |
-| 合约 | `contracts` | 合约名、周期、起始日、初始额度、状态、严格模式、延期截止日、和平退出日 `abandoned_on`、认输快照 `failed_*` |
+| 合约 | `contracts` | 合约名、周期、起始日、初始额度、状态、严格模式、延期截止日、提前结束日 `abandoned_on`（和平退出或认输后提前退出）、认输快照 `failed_*` |
 | | `contract_goals` | 目标版本表，同一 `goal_key` 的多行是历史版本，生效区间不重叠 |
 | | `contract_events` | 里程碑去重 + 规则变更记录 |
 | | `contract_shares` | 分享给好友的只读监督关系 |
@@ -43,9 +43,10 @@
 | 断签损失 | 已过完整天数里 `max(应解锁 − 实际解锁, 0)` 的累计 |
 | 完成率 | 已赚到 ÷ 应赚到，只统计已过完整天数；还没有完整日时按 100 |
 | 月度占用 | 初始额度只计入起始日所在月，其余按当月每日额度之和累计 |
-| 有效周期 | 正常合约到周期结束日；已和平退出的合约截到 `abandoned_on` |
+| 有效周期 | 正常合约到周期结束日；已和平退出的合约截到 `abandoned_on`；已认输并提前退出的合约仅重叠校验按 `abandoned_on` 释放，日历与财务快照保持原口径 |
 
 和平退出后，日历、总额度、完成率、重叠校验与月度占用都按有效周期计算；未来天数不再计入，历史天数不追溯。
+认输后提前退出只释放周期重叠并停止后续打卡；认输快照、日历与月度占用（截到 `failed_on`）不变。
 
 手记的硬线就是 `C`：周期内（含结束日当天）提前提交账单只做预对账，不写判定；结束日次日正式对账，才可能判违约。
 
@@ -108,8 +109,10 @@
 - 写入只允许 `active` 且日期在 `[start, min(today, end)]`；判负 / 结算 / 和平退出后只读。
 - 认输只允许 `active`、周期内、手记合计 > `C`；成功后 `status='failed'`，写入 `failed_on/failed_spent/failed_unlocked/failed_total_quota/failed_ceiling`。
 - 认输后财务口径冻结：视图返回 `unlocked=快照`、`lost=totalQuota−failedCeiling`、`finalCeiling=failedCeiling`；打卡继续只更新日历与目标完成数。
-- 认输后规则冻结（`loadEditableContract` 只认 `active`），对账拒绝；免登录监督链接也只能在 `active` 时新建，已有 token 继续有效；周期重叠仍按原周期，月度预算占用截到 `failed_on`。
+- 认输后规则冻结（`loadEditableContract` 只认 `active`），对账拒绝；免登录监督链接也只能在 `active` 时新建，已有 token 继续有效；月度预算占用截到 `failed_on`。
+- 认输后仍可和平退出：`failed` 且 `abandoned_on IS NULL` 时调用 `/abandon` 只写 `abandoned_on = 今天`，状态保持 `failed`，记录 `exited` 事件；不通知监督者、不收回承诺资料、不恢复对账。退出当天仍可打卡，次日起停止打卡；周期重叠按 `abandoned_on` 释放，次日可开新合约；日历与认输快照仍按原口径展示。
 - 通知类型 `contract_failed`（critical），附最新版承诺图片；监督者视图带快照字段，不带手记。
+- 所有者合约视图返回 `supervisors`（来自 `contract_shares JOIN users`，不依赖当前好友关系是否仍存在）；`active` 时通过 `/shares` 管理好友分享，其余状态在详情页只读展示。
 
 ## 八、代码组织
 
@@ -121,7 +124,7 @@
 | `server/quota.go` | 目标版本、按天重建额度、月度占用 |
 | `server/contract_view.go` | 合约视图组装（目标今天 / 明天状态、日历、额度汇总、手记合计、最终可解锁上限） |
 | `server/contracts.go` | 合约创建 / 列表 / 详情、目标输入校验、周期重叠校验 |
-| `server/checkins.go` | 逐目标打卡与撤销；和平退出当天、已认输后继续打卡 |
+| `server/checkins.go` | 逐目标打卡与撤销；和平退出当天、已认输后继续打卡、认输提前退出次日起停止打卡 |
 | `server/ledger.go` | 手记读写与汇总 |
 | `server/settlement.go` | 合约级对账（预对账 / 正式对账）与最近结算读取（含和平退出的最终对账） |
 | `server/fail.go` | 主动认输、快照与通知 |
