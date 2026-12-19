@@ -233,12 +233,13 @@ func handleListContractShares(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := db.Query(
-		`SELECT u.id, u.account, u.name, (cs.id IS NOT NULL) AS shared
+		`SELECT u.id, u.account, `+displayNameExpr+`, (cs.id IS NOT NULL) AS shared
 		   FROM friendships f
 		   JOIN users u ON u.id = f.friend_id
+		   LEFT JOIN friend_remarks fr ON fr.owner_id = ? AND fr.target_id = u.id
 		   LEFT JOIN contract_shares cs ON cs.contract_id = ? AND cs.user_id = u.id
 		  WHERE f.user_id = ?
-		  ORDER BY u.account`, contractID, me,
+		  ORDER BY u.account`, me, contractID, me,
 	)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "读取分享失败")
@@ -395,14 +396,16 @@ func handleUnshareContract(w http.ResponseWriter, r *http.Request) {
 
 // handleListSupervised 返回分享给我的合约。
 func handleListSupervised(w http.ResponseWriter, r *http.Request) {
+	me := currentUser(r)
 	rows, err := db.Query(
 		`SELECT c.id, c.title, c.status, c.start_date, c.period_days, c.extended_due_date,
-		        u.account, u.name
+		        COALESCE(u.account, ''), `+displayNameExpr+`
 		   FROM contract_shares cs
 		   JOIN contracts c ON c.id = cs.contract_id
 		   JOIN users u ON u.id = c.user_id
+		   LEFT JOIN friend_remarks fr ON fr.owner_id = ? AND fr.target_id = u.id
 		  WHERE cs.user_id = ?
-		  ORDER BY c.id DESC`, currentUser(r),
+		  ORDER BY c.id DESC`, me, me,
 	)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "读取监督列表失败")
@@ -451,11 +454,12 @@ func handleSupervisedView(w http.ResponseWriter, r *http.Request) {
 
 	var ownerAccount, ownerName string
 	err = db.QueryRow(
-		`SELECT u.account, u.name
+		`SELECT COALESCE(u.account, ''), `+displayNameExpr+`
 		   FROM contract_shares cs
 		   JOIN contracts c ON c.id = cs.contract_id
 		   JOIN users u ON u.id = c.user_id
-		  WHERE cs.contract_id = ? AND cs.user_id = ?`, contractID, me,
+		   LEFT JOIN friend_remarks fr ON fr.owner_id = ? AND fr.target_id = u.id
+		  WHERE cs.contract_id = ? AND cs.user_id = ?`, me, contractID, me,
 	).Scan(&ownerAccount, &ownerName)
 	if err == sql.ErrNoRows {
 		writeError(w, http.StatusNotFound, "合约不存在或未分享给你")

@@ -162,7 +162,10 @@ func handleAcceptFriendInvite(w http.ResponseWriter, r *http.Request) {
 
 	var u friendUser
 	if err := db.QueryRow(
-		"SELECT id, account, name FROM users WHERE id = ?", fromID,
+		`SELECT u.id, u.account, `+displayNameExpr+`
+		   FROM users u
+		   LEFT JOIN friend_remarks fr ON fr.owner_id = ? AND fr.target_id = u.id
+		  WHERE u.id = ?`, me, fromID,
 	).Scan(&u.ID, &u.Account, &u.Name); err != nil {
 		writeError(w, http.StatusInternalServerError, "接受邀请失败")
 		return

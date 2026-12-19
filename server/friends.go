@@ -13,6 +13,7 @@ type friendUser struct {
 	ID      int64  `json:"id"`
 	Account string `json:"account"`
 	Name    string `json:"name"`
+	Remark  string `json:"remark,omitempty"`
 }
 
 type friendRequestView struct {
@@ -50,7 +51,10 @@ func handleSendFriendRequest(w http.ResponseWriter, r *http.Request) {
 
 	var target friendUser
 	err = db.QueryRow(
-		"SELECT id, account, name FROM users WHERE account = ?", account,
+		`SELECT u.id, COALESCE(u.account, ''), `+displayNameExpr+`
+		   FROM users u
+		   LEFT JOIN friend_remarks fr ON fr.owner_id = ? AND fr.target_id = u.id
+		  WHERE u.account = ?`, me, account,
 	).Scan(&target.ID, &target.Account, &target.Name)
 	if err == sql.ErrNoRows {
 		writeError(w, http.StatusNotFound, "没有找到这个账号")
@@ -127,20 +131,24 @@ func handleSendFriendRequest(w http.ResponseWriter, r *http.Request) {
 func handleListFriendRequests(w http.ResponseWriter, r *http.Request) {
 	me := currentUser(r)
 	incoming, err := queryFriendRequests(
-		`SELECT r.id, u.id, u.account, u.name, DATE_FORMAT(r.created_at, '%Y-%m-%d')
-		   FROM friend_requests r JOIN users u ON u.id = r.from_user_id
+		`SELECT r.id, u.id, u.account, `+displayNameExpr+`, DATE_FORMAT(r.created_at, '%Y-%m-%d')
+		   FROM friend_requests r
+		   JOIN users u ON u.id = r.from_user_id
+		   LEFT JOIN friend_remarks fr ON fr.owner_id = ? AND fr.target_id = u.id
 		  WHERE r.to_user_id = ? AND r.status = 'pending'
-		  ORDER BY r.id DESC`, me,
+		  ORDER BY r.id DESC`, me, me,
 	)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "读取好友申请失败")
 		return
 	}
 	outgoing, err := queryFriendRequests(
-		`SELECT r.id, u.id, u.account, u.name, DATE_FORMAT(r.created_at, '%Y-%m-%d')
-		   FROM friend_requests r JOIN users u ON u.id = r.to_user_id
+		`SELECT r.id, u.id, u.account, `+displayNameExpr+`, DATE_FORMAT(r.created_at, '%Y-%m-%d')
+		   FROM friend_requests r
+		   JOIN users u ON u.id = r.to_user_id
+		   LEFT JOIN friend_remarks fr ON fr.owner_id = ? AND fr.target_id = u.id
 		  WHERE r.from_user_id = ? AND r.status = 'pending'
-		  ORDER BY r.id DESC`, me,
+		  ORDER BY r.id DESC`, me, me,
 	)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "读取好友申请失败")
@@ -149,8 +157,8 @@ func handleListFriendRequests(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, friendRequestsView{Incoming: incoming, Outgoing: outgoing})
 }
 
-func queryFriendRequests(query string, userID int64) ([]friendRequestView, error) {
-	rows, err := db.Query(query, userID)
+func queryFriendRequests(query string, viewerID, userID int64) ([]friendRequestView, error) {
+	rows, err := db.Query(query, viewerID, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -220,7 +228,10 @@ func handleAcceptFriendRequest(w http.ResponseWriter, r *http.Request) {
 
 	var u friendUser
 	if err := db.QueryRow(
-		"SELECT id, account, name FROM users WHERE id = ?", fromID,
+		`SELECT u.id, u.account, `+displayNameExpr+`
+		   FROM users u
+		   LEFT JOIN friend_remarks fr ON fr.owner_id = ? AND fr.target_id = u.id
+		  WHERE u.id = ?`, me, fromID,
 	).Scan(&u.ID, &u.Account, &u.Name); err != nil {
 		writeError(w, http.StatusInternalServerError, "接受申请失败")
 		return
@@ -252,11 +263,14 @@ func handleDeclineFriendRequest(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleListFriends(w http.ResponseWriter, r *http.Request) {
+	me := currentUser(r)
 	rows, err := db.Query(
-		`SELECT u.id, u.account, u.name
-		   FROM friendships f JOIN users u ON u.id = f.friend_id
+		`SELECT u.id, u.account, `+displayNameExpr+`, COALESCE(fr.remark, '')
+		   FROM friendships f
+		   JOIN users u ON u.id = f.friend_id
+		   LEFT JOIN friend_remarks fr ON fr.owner_id = ? AND fr.target_id = u.id
 		  WHERE f.user_id = ?
-		  ORDER BY u.account`, currentUser(r),
+		  ORDER BY u.account`, me, me,
 	)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "读取好友失败")
@@ -267,7 +281,7 @@ func handleListFriends(w http.ResponseWriter, r *http.Request) {
 	out := make([]friendUser, 0)
 	for rows.Next() {
 		var u friendUser
-		if err := rows.Scan(&u.ID, &u.Account, &u.Name); err != nil {
+		if err := rows.Scan(&u.ID, &u.Account, &u.Name, &u.Remark); err != nil {
 			writeError(w, http.StatusInternalServerError, "读取好友失败")
 			return
 		}

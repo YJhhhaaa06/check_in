@@ -73,13 +73,14 @@ type contractView struct {
 }
 
 // loadContractSupervisors 读取合约当前的监督者，按分享先后排序；不依赖好友关系是否仍存在。
-func loadContractSupervisors(contractID int64) ([]supervisorView, error) {
+func loadContractSupervisors(viewerID, contractID int64) ([]supervisorView, error) {
 	rows, err := db.Query(
-		`SELECT cs.user_id, COALESCE(u.account, ''), COALESCE(u.name, '')
+		`SELECT cs.user_id, COALESCE(u.account, ''), `+displayNameExpr+`
 		   FROM contract_shares cs
 		   LEFT JOIN users u ON u.id = cs.user_id
+		   LEFT JOIN friend_remarks fr ON fr.owner_id = ? AND fr.target_id = u.id
 		  WHERE cs.contract_id = ?
-		  ORDER BY cs.id`, contractID,
+		  ORDER BY cs.id`, viewerID, contractID,
 	)
 	if err != nil {
 		return nil, err
@@ -256,7 +257,7 @@ func loadContractView(userID, contractID int64) (*contractView, error) {
 	if err != nil {
 		return nil, err
 	}
-	supervisors, err := loadContractSupervisors(contractID)
+	supervisors, err := loadContractSupervisors(userID, contractID)
 	if err != nil {
 		return nil, err
 	}

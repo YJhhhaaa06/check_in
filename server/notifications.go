@@ -117,13 +117,14 @@ func handleListThreads(w http.ResponseWriter, r *http.Request) {
 		       FROM notifications
 		      WHERE user_id = ?
 		 )
-		 SELECT r.actor_id, COALESCE(u.account, ''), COALESCE(u.name, ''),
+		 SELECT r.actor_id, COALESCE(u.account, ''), `+displayNameExpr+`,
 		        r.body, r.severity, CAST(UNIX_TIMESTAMP(r.created_at) AS SIGNED),
 		        r.unread, r.critical_unread
 		   FROM ranked r
 		   LEFT JOIN users u ON u.id = r.actor_id
+		   LEFT JOIN friend_remarks fr ON fr.owner_id = ? AND fr.target_id = r.actor_id
 		  WHERE r.rn = 1
-		  ORDER BY r.id DESC`, me,
+		  ORDER BY r.id DESC`, me, me,
 	)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "读取会话失败")
@@ -233,7 +234,10 @@ func handleGetThread(w http.ResponseWriter, r *http.Request) {
 	if peerID == systemPeerID {
 		out.PeerName = "系统通知"
 	} else if err := db.QueryRow(
-		"SELECT COALESCE(account, ''), COALESCE(name, '') FROM users WHERE id = ?", peerID,
+		`SELECT COALESCE(u.account, ''), `+displayNameExpr+`
+		   FROM users u
+		   LEFT JOIN friend_remarks fr ON fr.owner_id = ? AND fr.target_id = u.id
+		  WHERE u.id = ?`, me, peerID,
 	).Scan(&out.PeerAccount, &out.PeerName); err != nil {
 		log.Printf("读取会话对象失败: %v", err)
 	}
