@@ -35,6 +35,7 @@ npm run dev
 | [.docs/prd/02-decisions.md](.docs/prd/02-decisions.md) | 决策日志：选了什么、放弃了什么 |
 | [.docs/prd/03-mvp.md](.docs/prd/03-mvp.md) | 历史规划（已冻结） |
 | [.docs/api.md](.docs/api.md) | 接口清单与请求体约定 |
+| [.docs/mutual-supervision.md](.docs/mutual-supervision.md) | 互相监督：审批状态机、额度/对账联动与通知 |
 | [.docs/ops.md](.docs/ops.md) | 环境事实、启动、迁移、部署 |
 
 ## 目录

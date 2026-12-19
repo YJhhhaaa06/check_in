@@ -46,8 +46,8 @@
 | POST | `/api/contracts/{id}/goals` | 加目标，明日起生效 |
 | PATCH | `/api/contracts/{id}/goals/{key}` | 改名即时生效，改额度明日起生效 |
 | DELETE | `/api/contracts/{id}/goals/{key}` | 删目标，明日起生效 |
-| POST | `/api/contracts/{id}/checkins` | 批量勾选今天的目标 |
-| DELETE | `/api/contracts/{id}/checkins/{key}` | 撤销今天某个目标的打卡 |
+| POST | `/api/contracts/{id}/checkins` | 批量勾选今天的目标；互相监督有效期内进入待确认，被拒目标当日可重交 |
+| DELETE | `/api/contracts/{id}/checkins/{key}` | 撤销今天某个目标的打卡；已审批通过的不可撤回 |
 | GET | `/api/contracts/{id}/ledger` | 手记列表与合计，仅所有者 |
 | PUT | `/api/contracts/{id}/ledger/{date}` | 覆盖某天手记总额，仅进行中 |
 | DELETE | `/api/contracts/{id}/ledger/{date}` | 删除某天手记，仅进行中 |
@@ -61,8 +61,16 @@
 | GET | `/api/contracts/{id}/shares` | 好友及分享状态，仅所有者 |
 | POST | `/api/contracts/{id}/shares` | 分享给某个好友 |
 | DELETE | `/api/contracts/{id}/shares/{userId}` | 撤销分享 |
-| GET | `/api/supervised` | 我监督的合约列表 |
-| GET | `/api/supervised/{id}` | 监督详情，只读 |
+| GET | `/api/supervised` | 我监督的合约列表（含有效互相监督伙伴的合约） |
+| GET | `/api/supervised/{id}` | 监督详情，只读（含互相监督伙伴） |
+| GET | `/api/mutual` | 当前互相监督关系、待处理邀请、伙伴信息、待我审批数 |
+| POST | `/api/mutual/invites` | 发起互相监督邀请（`{friendId}`） |
+| POST | `/api/mutual/invites/{id}/accept` | 接受邀请，次日生效 |
+| POST | `/api/mutual/invites/{id}/decline` | 拒绝邀请 |
+| DELETE | `/api/mutual/invites/{id}` | 邀请方取消邀请 |
+| POST | `/api/mutual/end` | 单方解除互相监督，次日生效 |
+| GET | `/api/mutual/pending` | 待我审批的打卡，按合约/日期分组 |
+| POST | `/api/mutual/checkins/decisions` | 批量确认/拒绝待审批打卡 |
 | GET | `/api/share/{token}` | 免登录只读视图，无身份 |
 
 旧的 `POST /api/contracts/{id}/checkin` 已删除，改成上面的 `checkins`。
@@ -129,6 +137,23 @@
   - `event: message.created`，data `{conversationId, peer, message}`（`peer` 按接收者视角为对方）；
   - `event: message.recalled`，data `{conversationId, peerId, messageId, recalledAt}`。
   - 单实例进程内 hub；20 秒心跳 `: ping` 并校验登录态；事务提交后才推送，幂等重放 / 重复撤回不重复推；服务端不存事件历史，断开后由前端重连并调用 REST 补拉。
+
+## 互相监督
+
+完整机制说明见 [mutual-supervision.md](mutual-supervision.md)。
+
+- 开启条件：互为好友；双方合约均为 `active`、`strict = 1`、今天及明天都在周期内；每合约同一时间最多一个 `pending/active` 关系。
+- 邀请/接受：`POST /api/mutual/invites` `{friendId}` 返回 `{id, status:"pending"}`；接受返回 `{ok:true, effectiveFrom:"YYYY-MM-DD"}`（次日）。
+- `GET /api/mutual` → `{incoming, outgoing, current?, pendingForMe}`；`current` 含 `status/partner/effectiveFrom/effectiveTo/pendingForMe/pendingForPartner`。
+- `POST /api/mutual/end` → `{ok:true, effectiveTo:"YYYY-MM-DD"}`；解除好友自动触发解除并通知。
+- 打卡状态：`approved` / `pending` / `rejected` / `expired`。互监有效期内（按打卡日落在 `[effectiveFrom, effectiveTo]`）提交进入 `pending`，审批人记在 `approver_id`；非互监日与旧数据为 `approved`。
+- 确认窗口按天：打卡日 D 提交，D、D+1、D+2 可确认，D+2 24:00 截止，D+3 零点未处理自动 `expired`；确认后追溯计入 D。
+- 被拒绝的目标仅 D 当天可重新提交（回到 `pending`，不重置窗口）；已确认（`approver_id` 非空）不可撤回；待确认当天本人可取消。
+- `GET /api/mutual/pending` → `{groups:[{contractId, contractTitle, owner:{id,account,name}, date, lastConfirmDate, items:[{id, goalKey, goalName, quota, resubmitCount, submittedAt}]}], total}`。
+- `POST /api/mutual/checkins/decisions` `{items:[{id, decision:"approved"|"rejected"}]}` → `{ok:true, approved, rejected}`；仅 `approver_id = 当前用户` 且 `pending` 且未过 D+2 可操作；批量事务处理，任一不满足整批失败。
+- 正式对账/认输不因 `pending` 阻塞，按当前已确认计算；进入 `settled` / `failed` 或最终对账时剩余 `pending` 关闭为 `expired`。
+- 合约视图新增 `todayPending`、`pendingCount`、`mutual`（`{id,status,partner,effectiveFrom,effectiveTo}`）、目标 `todayStatus`、日历格 `pending`；监督视图新增 `todayPending`、`mutual`、`pendingApprovals`。
+- 通知类型：`mutual_invited/accepted/declined/cancelled/ended`、`checkin_pending`、`checkin_pending_reminder`、`checkin_reviewed`、`checkin_expired`；走通知中心，无 SSE。
 
 ## 预对账
 

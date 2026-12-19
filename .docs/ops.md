@@ -37,6 +37,7 @@ npm run dev
 | Go 模块名 | `checkin` |
 | Go 版本 | 1.27.3 |
 | 里程碑扫描 | `MILESTONE_INTERVAL`，默认 `5m`；启动时先扫一次，测试状态机时可用 `2s` |
+| 互相监督扫描 | `MUTUAL_INTERVAL`，默认 `5m`；启动时先扫一次，处理超时失效、D+2 提醒与关系自动结束 |
 | 承诺图片目录 | `UPLOAD_DIR`，默认 `data/uploads`（相对后端工作目录），已在 `.gitignore` 里 |
 
 后端连接参数均可用环境变量覆盖：`DB_USER` / `DB_PASS` / `DB_ADDR` / `DB_NAME` / `PORT`。
@@ -56,6 +57,7 @@ npm run dev
 | 消息会话补列 | `notifications` 增加 `severity` / `rule_kind` / `day` / `pledge_version`，`body` 扩成 TEXT；首次加 `severity` 时按类型回填一次（历史对账结果无法还原，一律 info）；上一版按天合并留下的 `group_key` / `item_count` / `counts` / `last_detail` 会被删除 |
 | 承诺资料 | 新建 `contract_pledges`，每次修改追加一版；图片落在 `UPLOAD_DIR` |
 | 好友与私聊表 | 新建 `friend_remarks` / `chat_conversations` / `chat_members` / `chat_messages`；只新增表，无旧数据回填 |
+| 互相监督表与打卡审批列 | 新建 `mutual_supervisions`；`checkins` 增加 `status`（默认 `approved`）、`approver_id`、`submitted_at`、`decided_at`、`decided_by`、`resubmit_count`、`reminder_sent_at` 与 `idx_approver_status`；旧打卡默认视为 `approved` |
 
 ## 部署（未完成）
 

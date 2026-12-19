@@ -25,7 +25,8 @@
 | | `contract_events` | 里程碑去重 + 规则变更记录 |
 | | `contract_shares` | 分享给好友的只读监督关系 |
 | | `supervisors` | 免登录监督链接 token |
-| 打卡与结算 | `checkins` | 唯一键 `(contract_id, goal_key, checkin_date)`；`quota` 是打卡当时的额度快照 |
+| | `mutual_supervisions` | 一对一互相监督关系：双方合约/用户、`status`、`invited_by`、`effective_from/to`、结束信息 |
+| 打卡与结算 | `checkins` | 唯一键 `(contract_id, goal_key, checkin_date)`；`quota` 是打卡当时的额度快照；`status`（`approved/pending/rejected/expired`）、`approver_id`、`submitted_at/decided_at`（UTC）、`decided_by`、`resubmit_count`、`reminder_sent_at` |
 | | `settlements` | 每个合约一条，记录总支出、已解锁、完成率、判定 |
 | 手记 | `contract_ledger` | 每个合约每天一条手记总额，唯一键 `(contract_id, entry_date)`；仅所有者可见 |
 | 消息 | `notifications` | 系统通知：一条事件一行；`actor_id` 决定它落在哪个通知会话（0 为系统通知），`day` 用于会话内按天分组，`rule_kind` 用于当天的改动汇总，`pledge_version` 用于附带承诺图片 |
@@ -131,7 +132,20 @@
 - 实时：`GET /api/events` 推送 `message.created`（`conversationId`, `peer`, `message`）与 `message.recalled`（`conversationId`, `peerId`, `messageId`, `recalledAt`）；`peer` / `peerId` 均按接收者视角计算。单实例进程内 hub，20 秒心跳并重新校验登录态；慢连接缓冲满即关闭；只在事务提交后发布。
 - 前端：事件到达时当前会话按消息 ID 去重追加并（页面可见时）标已读，同时刷新会话列表与徽标；EventSource 永久关闭时按退避重建；重连成功或页面重新可见时补拉会话、当前会话与通知列表；刷新以最新一页为基准合并，保留本地撤回态与请求期间新增消息。
 
-## 九、代码组织
+## 九、互相监督
+
+完整产品与状态机说明见 [mutual-supervision.md](mutual-supervision.md)。
+
+- 关系表 `mutual_supervisions` 保存双方合约/用户、`status`（`pending/active/ended/declined/cancelled`）、`invited_by`、`effective_from`（接受次日）、`effective_to`（解除/结束当天）与结束信息；每合约同一时间最多一个 `pending/active` 关系，邀请/接受在事务内按「合约 → 好友关系 → 互监关系」顺序加锁并锁定重读校验。
+- 审批日期口径：打卡日 D 落在 `[effective_from, effective_to]` 内才需要审批；区间外自打卡直接 `approved`。解除当天仍覆盖，次日恢复自我报告；解除不会把 `rejected` 改为 `approved`。
+- 审批状态机：`approved / pending / rejected / expired`；D、D+1、D+2 可确认，D+3 零点未处理自动 `expired`；确认后追溯计入 D；被拒目标仅 D 当天可重交且不重置窗口；已确认（`approver_id` 非空）不可撤回；待确认当天本人可取消。
+- 额度统计：`loadCheckins` 只读取 `approved` 供 `computeStats` 使用；`pending` 在 `loadContractView` 中单独汇总（`todayPending`、`pendingCount`、日历 `pending`、目标 `todayStatus`）。D 过后未确认按未确认暂计损失，窗口内确认后追溯恢复。
+- 对账/认输：正式对账与认输不阻塞，按当前已确认计算；进入 `settled` / `failed` 或和平退出最终对账时，`expirePendingCheckinsForContract` 把剩余 `pending` 置为 `expired`。认输后本人打卡直接 `approved`。
+- 关系结束：单方解除次日生效；解除好友自动解除并通知；合约退出/认输/结算/到期由处理器与后台扫描结束关系；结束当天仍按审批口径，次日对方恢复自我报告。
+- 访问与通知：有效互监伙伴（`effective_from <= 今天`）拥有合约只读访问与承诺图片访问；严格模式监督通知收件人为 `contract_shares` 与有效互监伙伴的并集（去重）。
+- 后台扫描 `startMutualLoop`（`MUTUAL_INTERVAL`，默认 5 分钟）：超时失效、D+2 提醒、关系与失效邀请自动结束；更新均带状态条件，只对实际变更发通知。
+
+## 十、代码组织
 
 | 路径 | 职责 |
 | --- | --- |
@@ -141,7 +155,10 @@
 | `server/quota.go` | 目标版本、按天重建额度、月度占用 |
 | `server/contract_view.go` | 合约视图组装（目标今天 / 明天状态、日历、额度汇总、手记合计、最终可解锁上限） |
 | `server/contracts.go` | 合约创建 / 列表 / 详情、目标输入校验、周期重叠校验 |
-| `server/checkins.go` | 逐目标打卡与撤销；和平退出当天、已认输后继续打卡、认输提前退出次日起停止打卡 |
+| `server/checkins.go` | 逐目标打卡与撤销；互相监督期内进入待确认/被拒重交/取消限制；和平退出当天、已认输后继续打卡、认输提前退出次日起停止打卡 |
+| `server/mutual.go` | 互相监督关系邀请/接受/拒绝/取消/解除、日期窗口与状态纯函数、通知收件人与自动结束辅助 |
+| `server/approval.go` | 审批判定、待审批列表、批量确认/拒绝、审批通知聚合 |
+| `server/mutual_scan.go` | 超时失效、D+2 提醒、关系与失效邀请自动结束扫描 |
 | `server/ledger.go` | 手记读写与汇总 |
 | `server/settlement.go` | 合约级对账（预对账 / 正式对账）与最近结算读取（含和平退出的最终对账） |
 | `server/fail.go` | 主动认输、快照与通知 |
