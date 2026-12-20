@@ -13,6 +13,7 @@ import {
   type ThreadItem,
 } from './api'
 import { stateLabel, stateTone } from './lib/state'
+import { resetDemo } from './demo'
 import AuthModal from './components/AuthModal.vue'
 import BudgetModal from './components/BudgetModal.vue'
 import ChatThreadView from './components/ChatThreadView.vue'
@@ -66,6 +67,7 @@ const showUserMenu = ref(false)
 const creating = ref(false)
 const loading = ref(true)
 const error = ref('')
+const demoMode = import.meta.env.VITE_DEMO === '1'
 
 // 同一时间只有一个合约，其余都是历史
 const history = computed(() =>
@@ -361,6 +363,11 @@ function logoutFromMenu() {
   void logout()
 }
 
+function resetDemoData() {
+  resetDemo()
+  window.location.reload()
+}
+
 function openContract(id: number) {
   notificationsOpen.value = false
   const own = contracts.value.find((c) => c.id === id)
@@ -442,6 +449,12 @@ onBeforeUnmount(() => {
   />
   <div v-else class="min-h-screen bg-zinc-50 text-zinc-900">
     <div class="mx-auto max-w-md px-5 pb-20 pt-10">
+      <p
+        v-if="demoMode"
+        class="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-700"
+      >
+        演示体验版：数据保存在当前浏览器，可自由体验打卡、手记、对账与互相监督；右上角菜单可重置演示数据。
+      </p>
       <header class="mb-6 flex items-center justify-between gap-4">
         <h1 class="text-lg font-semibold tracking-tight">打卡</h1>
         <div class="flex shrink-0 items-center gap-2">
@@ -674,11 +687,13 @@ onBeforeUnmount(() => {
       v-if="showUserMenu && me?.authenticated"
       :me="me"
       :budget="budget"
+      :demo="demoMode"
       @close="showUserMenu = false"
       @edit-budget="openBudgetFromMenu"
       @nickname="openNicknameFromMenu"
       @password="openPasswordFromMenu"
       @logout="logoutFromMenu"
+      @reset="resetDemoData"
     />
 
     <BudgetModal

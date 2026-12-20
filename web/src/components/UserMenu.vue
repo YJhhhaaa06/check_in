@@ -3,13 +3,14 @@ import type { BudgetInfo, Me } from '../api'
 import BudgetCard from './BudgetCard.vue'
 import SheetModal from './SheetModal.vue'
 
-defineProps<{ me: Me; budget: BudgetInfo | null }>()
+defineProps<{ me: Me; budget: BudgetInfo | null; demo?: boolean }>()
 const emit = defineEmits<{
   close: []
   editBudget: []
   nickname: []
   password: []
   logout: []
+  reset: []
 }>()
 </script>
 
@@ -50,6 +51,15 @@ const emit = defineEmits<{
           @click="emit('password')"
         >
           修改密码
+          <span class="text-zinc-300">›</span>
+        </button>
+        <button
+          v-if="demo"
+          type="button"
+          class="flex w-full items-center justify-between px-4 py-3 text-left text-sm text-amber-700"
+          @click="emit('reset')"
+        >
+          重置演示数据
           <span class="text-zinc-300">›</span>
         </button>
         <button

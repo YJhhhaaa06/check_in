@@ -1,3 +1,5 @@
+import { demoNotificationPledgeImageUrl, demoPledgeImageUrl, isDemo } from './demo'
+
 export interface Goal {
   key: string
   name: string
@@ -536,9 +538,12 @@ export const api = {
   },
 
   pledgeImageUrl: (id: number, version?: number) =>
-    `/api/contracts/${id}/pledge/image${version ? `?version=${version}` : ''}`,
+    isDemo()
+      ? demoPledgeImageUrl(id, version)
+      : `/api/contracts/${id}/pledge/image${version ? `?version=${version}` : ''}`,
 
-  notificationPledgeImageUrl: (id: number) => `/api/notifications/${id}/pledge-image`,
+  notificationPledgeImageUrl: (id: number) =>
+    isDemo() ? demoNotificationPledgeImageUrl(id) : `/api/notifications/${id}/pledge-image`,
 
   addGoal: (id: number, payload: GoalInput) =>
     request<Contract>(`/api/contracts/${id}/goals`, {
