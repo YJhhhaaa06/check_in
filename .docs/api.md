@@ -41,8 +41,7 @@
 | GET | `/api/contracts/{id}` | 合约详情（目标、日历、额度、提交状态、当前监督者 `supervisors`、互相监督关系 `mutual`） |
 | PATCH | `/api/contracts/{id}` | 只改合约名 |
 | PUT | `/api/contracts/{id}/pledge` | 承诺资料存一版（multipart：`text` / `image` / `removeImage`），返回合约详情 |
-| GET | `/api/contracts/{id}/pledge/image` | 承诺图片，所有者或已分享监督者；`?version=` 取旧版 |
-| GET | `/api/share/{token}/pledge/image` | 同上的免登录版本 |
+| GET | `/api/contracts/{id}/pledge/image` | 承诺图片，仅所有者；带 `?version=` 读取指定版本并允许缓存 |
 | POST | `/api/contracts/{id}/goals` | 加目标，明日起生效 |
 | PATCH | `/api/contracts/{id}/goals/{key}` | 改名即时生效，改额度明日起生效 |
 | DELETE | `/api/contracts/{id}/goals/{key}` | 删目标，明日起生效 |
@@ -183,7 +182,7 @@
 - 之后：财务口径冻结（`unlocked/lost/finalCeiling` 不再变化），打卡仍可进行到周期结束；目标、承诺资料、监督者、延期、严格模式都不能再改；不能对账。
 - 认输后仍可和平退出（提前退出）：`POST /api/contracts/{id}/abandon` 只写 `abandonedOn`，状态保持 `failed`；退出当天仍可打卡，次日起停止打卡并释放周期重叠，次日可开新合约；不通知监督者、不收回承诺资料、不恢复对账，月度预算占用仍截到认输日。
 - 所有当前监督者收到 `contract_failed` critical 通知，附最新版承诺图片；文案写明「按手记主动认输，不是账单对账结果」。
-- 监督者视图返回 `failedOn/failedSpent/failedUnlocked/failedTotalQuota/failedCeiling`，不返回日常手记；若已提前退出还带 `abandonedOn`；承诺资料继续展示（与和平退出相反）。
+- 监督者视图返回 `failedOn/failedSpent/failedUnlocked/failedTotalQuota/failedCeiling`，不返回日常手记与当前承诺资料；若已提前退出还带 `abandonedOn`。认输通知仍附最新版承诺图片。
 - 月度预算占用截到认输日；未提前退出时周期重叠仍按原周期占满，提前退出后按 `abandonedOn` 释放。
 - 所有者合约视图始终返回 `supervisors: [{id, account, name}]`，按分享先后排序；`active` 时可用 `/shares` 增删监督者，结束后只读展示。
 
@@ -194,7 +193,7 @@
 - 合约进入 `abandoned`，`abandonedOn` 记录退出日；今天仍是最后一天，明天起终止，不能恢复。
 - 退出当天仍可打卡 / 撤销；历史日历、完成率、断签损失、已解锁额度冻结，不追溯、不倒扣。
 - 所有当前监督者收到 `contract_abandoned` critical 通知，必须逐条确认；通知写退出原因，不带承诺资料。
-- 监督者保留只读访问；`GET /api/supervised/{id}` 不再返回 `pledge`，改为 `pledgeWithdrawn: true`；所有者仍能看到自己的资料。
+- 监督者保留只读访问；监督视图不返回承诺资料，监督者只能在通知快照里查看；所有者仍能看到自己的资料。
 - 退出后不能增删目标、改额度、改合约名、改承诺资料、增删监督者、延期；严格模式不能直接关闭，唯一出口就是和平退出。
 - 最终对账从退出次日开放；只统计「起始日 → 退出日」，状态仍保持 `abandoned`，返回 `settled: true` / `verdict`。
 - 已认输（`failed`）合约调用本接口走提前退出分支：只写 `abandonedOn`、记录 `exited` 事件，状态保持 `failed`；不通知监督者，承诺资料不收回，月度预算仍截到认输日；周期重叠从退出次日起释放。
@@ -202,9 +201,10 @@
 ## 承诺资料
 
 一份承诺 = 一段文字（≤500 字）+ 最多一张图（JPG / PNG / WebP，≤5MB）。每次保存追加一版，
-旧版本永久保留，`GET /api/contracts/{id}` 与监督视图都带 `pledge: {version, text, hasImage, updatedAt}`。
+旧版本永久保留。`GET /api/contracts/{id}` 返回所有者当前的 `pledge: {version, text, hasImage, updatedAt}`；
+监督视图不再返回承诺资料，监督者只在通知页面查看各事件附带的历史快照。
 
 - 首次填写不推送；之后在严格模式下修改算 `critical`，消息正文带上修改前的文字，`pledgeVersion` 指向修改前那一版（有图时才有值）。
-- 和平退出后，监督者页不再返回当前 `pledge`；已送达消息里的图片仍按通知收件人鉴权，不追回。
 - 违约、退出严格模式、移出监督者的消息会附带当时的**最新一版**承诺图片，同样用 `pledgeVersion`；移除监督者时，被移除者本人和剩余监督者各收到一条。
-- 图片不放静态目录，只走三个鉴权路由：合约图片按 session 判断是否为所有者或已分享监督者，免登录链接按 token 绑定合约，消息里的图片按通知收件人鉴权。
+- 图片不放静态目录，只走两个鉴权路由：所有者读取当前或历史图片按 session 校验合约归属；消息里的图片按通知收件人鉴权。
+- 所有者页面的图片 URL 带版本号，换图后 URL 随之变化不会命中旧缓存；不带版本号的响应不缓存。

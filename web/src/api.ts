@@ -649,8 +649,6 @@ export interface SharedView {
   cap: number
   totalQuota: number
   earned: number
-  pledge?: Pledge
-  pledgeWithdrawn?: boolean
   possible: number
   todayEarned: number
   todayPending?: number

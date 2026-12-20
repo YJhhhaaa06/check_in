@@ -162,8 +162,6 @@ type sharedView struct {
 	SubmissionState  string         `json:"submissionState"`
 	OwnerAccount     string         `json:"ownerAccount,omitempty"`
 	OwnerName        string         `json:"ownerName,omitempty"`
-	Pledge           *pledgeView    `json:"pledge,omitempty"`
-	PledgeWithdrawn  bool           `json:"pledgeWithdrawn,omitempty"`
 	Mutual           bool           `json:"mutual,omitempty"`
 	PendingApprovals int            `json:"pendingApprovals,omitempty"`
 	DayGoals         []dayGoalsView `json:"dayGoals,omitempty"`
@@ -210,15 +208,9 @@ func buildSharedView(contractID, viewerID int64) (*sharedView, error) {
 		FailedTotalQuota: view.FailedTotalQuota,
 		FailedCeiling:    view.FailedCeiling,
 		SubmissionState:  view.SubmissionState,
-		Pledge:           view.Pledge,
 	}
 
-	// 和平退出后监督者页不再展示当前承诺资料；已送达的消息保持快照，不追回。
-	if view.Status == "abandoned" {
-		out.Pledge = nil
-		out.PledgeWithdrawn = true
-	}
-
+	// 监督视图不再返回当前承诺资料；监督者只在通知里查看事件附带的版本快照。
 	var totalSpent, unlockedAtSettle, over int64
 	err = db.QueryRow(
 		"SELECT total_spent, unlocked_quota, verdict FROM settlements WHERE contract_id = ?", contractID,

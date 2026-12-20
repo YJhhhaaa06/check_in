@@ -142,7 +142,7 @@
 - 额度统计：`loadCheckins` 只读取 `approved` 供 `computeStats` 使用；`pending` 在 `loadContractView` 中单独汇总（`todayPending`、`pendingCount`、日历 `pending`、目标 `todayStatus`）。D 过后未确认按未确认暂计损失，窗口内确认后追溯恢复。
 - 对账/认输：正式对账与认输不阻塞，按当前已确认计算；进入 `settled` / `failed` 或和平退出最终对账时，`expirePendingCheckinsForContract` 把剩余 `pending` 置为 `expired`。认输后本人打卡直接 `approved`。
 - 关系结束：单方解除次日生效；解除好友自动解除并通知；合约退出/认输/结算/到期由处理器与后台扫描结束关系；结束当天仍按审批口径，次日对方恢复自我报告。
-- 访问与通知：有效互监伙伴（`effective_from <= 今天`）拥有合约只读访问与承诺图片访问；严格模式监督通知收件人为 `contract_shares` 与有效互监伙伴的并集（去重）。
+- 访问与通知：有效互监伙伴（`effective_from <= 今天`）拥有合约只读访问；严格模式监督通知收件人为 `contract_shares` 与有效互监伙伴的并集（去重）。承诺资料只在通知快照中展示。
 - 后台扫描 `startMutualLoop`（`MUTUAL_INTERVAL`，默认 5 分钟）：超时失效、D+2 提醒、关系与失效邀请自动结束；更新均带状态条件，只对实际变更发通知。
 
 ## 十、代码组织

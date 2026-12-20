@@ -170,7 +170,7 @@ func handleSavePledge(w http.ResponseWriter, r *http.Request) {
 	writeContractView(w, me, id)
 }
 
-// notifyPledgeChanged 推送修改前的版本：新版本随时能看到，被覆盖的旧版本只有这里能看到。
+// notifyPledgeChanged 推送修改前的版本快照；监督者只通过通知查看承诺资料。
 func notifyPledgeChanged(contractID, actorID int64, actorAccount string, old *pledgeRow) {
 	var title string
 	var strict int
@@ -223,25 +223,20 @@ func savePledgeImage(file io.Reader) (string, error) {
 	return name, nil
 }
 
-// canViewContract 与合约可见性保持一致：所有者、已被分享的监督者或互相监督伙伴。
-func canViewContract(userID, contractID int64) bool {
-	if owns, err := ownsContract(userID, contractID); err == nil && owns {
-		return true
-	}
-	shared, mutual, err := supervisedAccess(userID, contractID)
-	if err != nil {
-		return false
-	}
-	return shared || mutual
-}
-
+// handlePledgeImage 只允许合约所有者读取自己的当前或历史承诺图片；
+// 监督者只能在通知页面按通知收件人鉴权查看附带的版本快照。
 func handlePledgeImage(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "合约 ID 无效")
 		return
 	}
-	if !canViewContract(currentUser(r), id) {
+	owns, err := ownsContract(currentUser(r), id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "读取合约失败")
+		return
+	}
+	if !owns {
 		writeError(w, http.StatusNotFound, "合约不存在")
 		return
 	}
@@ -276,20 +271,8 @@ func handleNotificationPledgeImage(w http.ResponseWriter, r *http.Request) {
 	servePledgeImage(w, r, contractID.Int64, int(version.Int64))
 }
 
-// handleSharedPledgeImage 供免登录监督页使用，token 与合约一一对应。
-func handleSharedPledgeImage(w http.ResponseWriter, r *http.Request) {
-	var contractID int64
-	if err := db.QueryRow(
-		"SELECT contract_id FROM supervisors WHERE token = ?", r.PathValue("token"),
-	).Scan(&contractID); err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	version, _ := strconv.Atoi(r.URL.Query().Get("version"))
-	servePledgeImage(w, r, contractID, version)
-}
-
 // servePledgeImage version 为 0 表示当前版本；图片只走鉴权路由，不进静态目录。
+// 指定版本的 URL 内容不会变化，可以缓存；不带版本号的视图不缓存，避免换图后读到旧图。
 func servePledgeImage(w http.ResponseWriter, r *http.Request, contractID int64, version int) {
 	query := `SELECT image FROM contract_pledges
 	           WHERE contract_id = ? ORDER BY version DESC LIMIT 1`
@@ -307,6 +290,10 @@ func servePledgeImage(w http.ResponseWriter, r *http.Request, contractID int64, 
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Cache-Control", "private, max-age=86400")
+	if version > 0 {
+		w.Header().Set("Cache-Control", "private, max-age=86400")
+	} else {
+		w.Header().Set("Cache-Control", "private, no-store")
+	}
 	http.ServeFile(w, r, filepath.Join(pledgeDir(), filepath.Base(image.String)))
 }

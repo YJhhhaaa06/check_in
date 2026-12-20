@@ -41,7 +41,6 @@ func registerRoutes(mux *http.ServeMux) {
 	mux.Handle("PATCH /api/contracts/{id}", withUser(http.HandlerFunc(handleUpdateContract)))
 	mux.Handle("PUT /api/contracts/{id}/pledge", withUser(http.HandlerFunc(handleSavePledge)))
 	mux.Handle("GET /api/contracts/{id}/pledge/image", requireUser(http.HandlerFunc(handlePledgeImage)))
-	mux.HandleFunc("GET /api/share/{token}/pledge/image", handleSharedPledgeImage)
 	mux.Handle("POST /api/contracts/{id}/strict", withUser(http.HandlerFunc(handleSetStrict)))
 	mux.Handle("POST /api/contracts/{id}/abandon", withUser(http.HandlerFunc(handleAbandon)))
 	mux.Handle("POST /api/contracts/{id}/concede", withUser(http.HandlerFunc(handleConcede)))

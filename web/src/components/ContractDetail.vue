@@ -547,7 +547,7 @@ async function confirmConcede() {
           </p>
           <img
             v-if="contract.pledge.hasImage"
-            :src="api.pledgeImageUrl(contract.id)"
+            :src="api.pledgeImageUrl(contract.id, contract.pledge.version)"
             alt="承诺资料图片"
             class="mt-2 max-h-48 w-full rounded-lg object-cover"
           />

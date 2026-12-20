@@ -3,7 +3,6 @@ import { computed, onMounted, ref } from 'vue'
 import { api, type DayCell, type DayGoal, type SharedView } from '../api'
 import { yuan } from '../lib/money'
 import { stateLabel, stateTone } from '../lib/state'
-import PledgeCard from './PledgeCard.vue'
 
 const props = defineProps<{ token?: string; contractId?: number; showBack?: boolean }>()
 const emit = defineEmits<{ back: [] }>()
@@ -298,20 +297,6 @@ async function approveAll() {
             </span>
           </p>
         </div>
-
-        <PledgeCard
-          v-if="data.pledge"
-          class="mt-4"
-          :contract-id="contractId ?? 0"
-          :pledge="data.pledge"
-          :token="token"
-        />
-        <p
-          v-else-if="data.pledgeWithdrawn"
-          class="mt-4 rounded-xl bg-white px-4 py-3 text-xs leading-relaxed text-zinc-400"
-        >
-          承诺资料已随和平退出收回。
-        </p>
 
         <div v-if="selectedDay" class="mt-7">
           <div class="mb-3 flex items-center justify-between gap-3">

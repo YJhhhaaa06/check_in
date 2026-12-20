@@ -6,7 +6,6 @@ const props = defineProps<{
   contractId: number
   pledge?: Pledge
   editable?: boolean
-  token?: string
 }>()
 const emit = defineEmits<{ saved: [Contract] }>()
 
@@ -29,10 +28,6 @@ watch(editing, (on) => {
 })
 
 function imageSrc(version?: number) {
-  if (props.token) {
-    const q = version ? `?version=${version}` : ''
-    return `/api/share/${props.token}/pledge/image${q}`
-  }
   return api.pledgeImageUrl(props.contractId, version)
 }
 
@@ -95,7 +90,7 @@ async function save() {
         </p>
         <img
           v-if="pledge.hasImage"
-          :src="imageSrc()"
+          :src="imageSrc(pledge.version)"
           alt="承诺资料图片"
           class="mt-2 max-h-64 w-full rounded-lg object-cover"
         />
