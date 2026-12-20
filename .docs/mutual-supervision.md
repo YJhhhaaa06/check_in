@@ -94,7 +94,7 @@
 
 ## 七、后台扫描
 
-`startMutualLoop` 启动时先扫一次，之后按 `MUTUAL_INTERVAL`（默认 5 分钟）扫描：
+`mutual.StartMutualLoop` 启动时先扫一次，之后按 `MUTUAL_INTERVAL`（默认 5 分钟）扫描：
 
 1. `pending` 且今天 > D+2：置为 `expired`，通知本人。
 2. `pending` 且今天 = D+2 且未提醒：提醒审批人一次，写入 `reminder_sent_at`。
@@ -120,14 +120,15 @@
 
 | 路径 | 职责 |
 | --- | --- |
-| `server/mutual.go` | 关系表读写、邀请/接受/拒绝/取消/解除、日期窗口与状态纯函数、通知收件人与自动结束辅助 |
-| `server/approval.go` | 审批判定、待审批列表、批量决定、审批通知聚合 |
-| `server/mutual_scan.go` | 超时失效、最后确认日提醒、关系与邀请自动结束 |
-| `server/checkins.go` | 打卡提交/撤销/重交接入审批状态机 |
-| `server/quota.go`、`server/contract_view.go` | 只统计 `approved`，视图输出待确认信息 |
-| `server/shares.go`、`server/pledges.go` | 互监伙伴只读访问、监督列表与承诺图片鉴权 |
-| `server/settlement.go`、`server/fail.go`、`server/contract_rules.go`、`server/friends.go` | 对账/认输/退出/解除好友联动 |
-| `server/schema.sql`、`server/db.go` | `mutual_supervisions` 表与 `checkins` 审批字段迁移 |
+| `server/internal/mutual/mutual.go` | 关系表读写、邀请/接受/拒绝/取消/解除、日期窗口与状态纯函数、通知辅助与自动结束辅助 |
+| `server/internal/mutual/approval.go` | 审批判定、待审批列表、批量决定、审批通知聚合 |
+| `server/internal/mutual/mutual_scan.go` | 超时失效、最后确认日提醒、关系与邀请自动结束（`StartMutualLoop`） |
+| `server/internal/notify/notifications.go` | 监督通知收件人 `ContractSupervisorRecipients`（分享监督者 + 有效互监伙伴） |
+| `server/internal/contract/checkins.go` | 打卡提交/撤销/重交接入审批状态机 |
+| `server/internal/quota/quota.go`、`server/internal/contract/contract_view.go` | 只统计 `approved`，视图输出待确认信息 |
+| `server/internal/contract/shares.go`、`server/internal/contract/pledges.go` | 互监伙伴只读访问、监督列表与承诺图片鉴权 |
+| `server/internal/contract/settlement.go`、`server/internal/contract/fail.go`、`server/internal/contract/contract_rules.go`、`server/internal/social/friends.go` | 对账/认输/退出/解除好友联动 |
+| `server/internal/platform/schema.sql`、`server/internal/platform/db.go` | `mutual_supervisions` 表与 `checkins` 审批字段迁移 |
 | `web/src/api.ts` | 互相监督类型与接口封装 |
 | `web/src/components/MutualPanel.vue` | 合约页三点菜单内的互相监督面板：邀请/接受/拒绝/取消/解除、关系与待审批入口 |
 | `web/src/components/ContractDetail.vue` | 合约主页待确认/已驳回/已失效目标状态、互监提示与日历待确认样式 |

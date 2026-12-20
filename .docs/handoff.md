@@ -47,11 +47,12 @@
 
 ## 二、最近改动
 
+- 后端按领域拆包：入口移到 `server/cmd/server`，业务代码拆到 `server/internal/{platform,auth,profile,notify,quota,chat,social,mutual,contract}`；共享工具（响应/时间/UTC/限流/UUID/扫描接口、打卡审批状态常量、监督通知收件人、`social.AreFriends`、`contract.BackfillBudgets`）归位到 `platform` 或对应领域包，包间依赖单向且无环；构建命令改为 `go build -o bin/checkin-server.exe ./cmd/server`；README、architecture、ops、api、mutual-supervision 文档已按新结构整理。
 - 修复承诺资料两处问题：监督视图不再返回或展示当前承诺资料，监督者只在通知页面查看版本快照；所有者页面的承诺图片 URL 带上版本号，且不带版本号的图片响应改为不缓存，修复换图后仍显示旧图的问题。
 - 前端精简与菜单重构：用户级设定（账号、每月可花预算、改昵称、改密码、退出）收入右上角齿轮 `UserMenu.vue`；合约级信息、设定与功能入口（手记、承诺资料、监督者、只读链接、互相监督、编辑规则、严格模式、提前退出、对账）收入合约页三点菜单 `SheetModal.vue`，主页只留进度、认输/退出卡、今日目标、统计、日历与开始新合约；精简手记、承诺资料、分享与被监督页的说明文案。
 - 前端互相监督接入：`api.ts` 补全互相监督类型与接口；合约页三点菜单新增「互相监督」面板（`MutualPanel.vue`），展示关系状态与待确认数量，支持邀请/接受/拒绝/取消/解除，并可跳转伙伴合约审批；合约主页展示目标待确认/已驳回/已失效、待确认提示与日历浅黄色待确认格。
 - 我监督的详情页接入审批：日历可点选任意日期，上方按 `dayGoals` 展示当天目标与状态；待审批目标显示「同意」「驳回」，多于一项时可「全部同意」；审批后原地刷新并保留选中日期；头部与列表显示互相监督与待审批数量标签。
-- 后端监督详情补充 `dayGoals` 按日目标状态（`server/shares.go` 的 `buildDayGoalViews` 与单测），供监督页切换日期与审批判断 `canDecide`。
+- 后端监督详情补充 `dayGoals` 按日目标状态（`server/internal/contract/shares.go` 的 `buildDayGoalViews` 与单测），供监督页切换日期与审批判断 `canDecide`。
 - 新增互相监督（后端）：双方互为好友且合约均为严格模式、进行中，一方邀请一方接受，接受次日生效；互监有效期内打卡按目标进入 `pending`，对方确认后才解锁，可部分确认；已确认不可撤回，被拒目标当日可重交，D/D+1/D+2 可确认、D+3 零点自动失效；单方解除次日生效，解除好友与合约结束自动结束关系并通知。
 - 新增 `mutual_supervisions` 表与 `checkins` 审批字段；新增 `GET /api/mutual`、邀请/接受/拒绝/取消/解除、待审批列表、批量审批接口；新增 `MUTUAL_INTERVAL` 后台扫描（超时失效、D+2 提醒、关系与失效邀请自动结束）。
 - 额度统计只认 `approved`，`pending` 单独展示（`todayPending`/`pendingCount`/日历 `pending`/目标 `todayStatus`）；正式对账/认输按当前已确认计算并在终局关闭剩余 `pending`；认输后打卡直接 `approved`。
@@ -72,13 +73,14 @@
 - 月度预算占用对 `failed` 截到判负日；周期重叠仍按原周期占满。
 - 新增决策 D-41 ~ D-43，见 [prd/02-decisions.md](prd/02-decisions.md) 的 J 节；D-39 的「唯一出口」标注部分失效。
 - 新增 [architecture.md](architecture.md)，承接数据模型、额度模型、目标版本化、提交状态机、金额约定与代码组织；本文件只保留会话交接。
-- `server/handlers.go`（729 行）按职责拆成 `contract_view.go`、`contracts.go`、`checkins.go`、`settlement.go`；路由表移到 `routes.go`，`main.go` 只留入口与通用工具。
+- 早期单包阶段：`server/handlers.go`（729 行）按职责拆成 `contract_view.go`、`contracts.go`、`checkins.go`、`settlement.go`；路由表移到 `routes.go`，`main.go` 只留入口与通用工具（现已迁入 `server/internal/contract/` 与 `server/cmd/server/`）。
 - 建立文档分工：新增根 `README.md`、`.docs/ops.md`、`.docs/api.md`；本文件从 `.docs/temp/` 移到 `.docs/` 并瘦身；`prd/03-mvp.md` 冻结为历史规划。
 - 严格模式下移除监督者时，被移除者本人也会收到 critical 通知与承诺图片；剩余监督者收到另一条文案。消息图片新增 `GET /api/notifications/{id}/pledge-image`，按通知收件人鉴权。
 - 新增和平退出：合约进入 `abandoned`，今天仍是最后一天；所有监督者收到 critical 通知且不附承诺资料；监督者页隐藏当前资料；重叠校验与月度占用按退出日截断。
 
 ## 三、验证情况
 
+- 2026-12-20（后端拆包）：`gofmt -l .`、`go vet ./...`、`go test ./...`、`go build ./...` 通过；纯搬运重构，无业务逻辑改动，仅 `backfillBudgets` 调用从 `migrate` 移到 `main` 启动时（顺序不变）；未做接口冒烟与浏览器复测。
 - 2026-12-20（互相监督前端 + 前端精简）：`go test ./...`、`go vet ./...`、`go build -o bin/checkin-server.exe .`、`npm run build`（vue-tsc + vite）通过；重启后端后接口实测 `/api/supervised/{id}` 的 `dayGoals` 覆盖全部 30 个日历日，今天 `approved`/`pending` 与 `canDecide` 正确，未来日为 `future`。
 - 2026-12-20 浏览器验证（互相监督）：A 合约页显示目标「待确认」、待确认提示、今日浅黄日历与「已提交，等待对方确认」，三点菜单「互相监督」面板显示关系与待确认数量；B 在「我监督的」列表与详情页看到互相监督/待审批标签，点击「同意」「驳回」后即时变为「已通过」「已驳回」且按钮消失、头部待审批标签消失；A 刷新看到已通过与「已驳回 · 点按重交」，点按被驳回目标回到待确认并重新进入待确认提示。
 - 2026-12-20 未做浏览器点击验证：互相监督面板内的发起/接受/拒绝/取消邀请与解除按钮、监督页日历点击切换到非默认日期（后端 `dayGoals` 已覆盖这些日期，接口冒烟已在 2026-12-19 覆盖邀请/解除逻辑）。

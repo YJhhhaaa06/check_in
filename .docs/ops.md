@@ -1,6 +1,6 @@
 # 运行与运维
 
-> 只记录「怎么跑起来」与「环境事实」。产品定义见 [prd/01-product.md](prd/01-product.md)，接口见 [api.md](api.md)。
+> 只记录「怎么跑起来」与「环境事实」。产品定义见 [prd/01-product.md](prd/01-product.md)，接口见 [api.md](api.md)，后端包结构见 [architecture.md](architecture.md)。
 
 ## 启动
 
@@ -10,13 +10,16 @@ docker start mysql8.4
 
 # 后端
 cd server
-go build -o bin/checkin-server.exe .
+go build -o bin/checkin-server.exe ./cmd/server
 .\bin\checkin-server.exe
 
 # 前端（另开终端）
 cd web
 npm run dev
 ```
+
+- 开发时也可直接 `cd server && go run ./cmd/server`。
+- 测试：`cd server && go test ./...`（各领域包测试随包放置）。
 
 - 用户界面：http://localhost:5173
 - 监督者页面：http://localhost:5173/s/{token}
@@ -61,7 +64,7 @@ npm run dev
 
 ## 部署（未完成）
 
-- 目标形态：Go 单二进制 + nginx 反代；前端产物尚未 embed 进二进制（目前只 embed 了 `schema.sql`）。
+- 目标形态：Go 单二进制 + nginx 反代；前端产物尚未 embed 进二进制（目前只 embed 了 `server/internal/platform/schema.sql`）。
 - nginx 需要为 `/s/*` 与 `/f/*` 配置 SPA fallback 到 `index.html`，否则刷新监督页 / 邀请页会 404。
 - 私聊 SSE 走 `/api/events`：nginx 必须关闭缓冲并放长读超时，否则事件会被缓冲或空闲断开；开发环境 Vite proxy 已实测可透传 SSE。
 

@@ -4,7 +4,7 @@
 
 ## 一、系统形态
 
-- 后端：Go 1.27，单包 `main`，`net/http` 标准库路由，`database/sql` + 手写 SQL；不引入 ORM、repository/service 分层与 interface（D-28）。
+- 后端：Go 1.27，按领域拆分为 `cmd/server` 入口 + `internal/` 下的多个领域包，`net/http` 标准库路由，`database/sql` + 手写 SQL；不引入 ORM、repository/service 分层与 interface（D-28）。
 - 前端：Vue 3 + TypeScript + Vite，无路由库与状态库，标签页条件渲染；开发时 `/api` 代理到 8080。
 - 实时推送：私聊新消息与撤回走 SSE（`GET /api/events`），单实例进程内 hub；系统通知仍非实时推送（D-50）。
 - 账单：微信 xlsx 在前端用 SheetJS 解析，只把每日总额发给后端；交易明细不离开浏览器（D-10 / D-29）。
@@ -35,7 +35,7 @@
 | | `chat_messages` | 纯文本消息；`quote_message_id`、`recalled_at`（撤回后 `content` 为空串）、`client_msg_id` 幂等、UTC 时间；按 `id` 游标分页 |
 | 承诺资料 | `contract_pledges` | 每次修改追加一版，旧版本不删除；`image` 是本地文件名，文件在 `UPLOAD_DIR` 下 |
 
-建表与迁移在 `server/schema.sql` 与 `server/db.go`；启动时自动迁移的行为见 [ops.md](ops.md)。
+建表与迁移在 `server/internal/platform/schema.sql` 与 `server/internal/platform/db.go`；启动时自动迁移的行为见 [ops.md](ops.md)。
 
 ## 三、额度模型
 
@@ -56,7 +56,7 @@
 
 手记的硬线就是 `C`：周期内（含结束日当天）提前提交账单只做预对账，不写判定；结束日次日正式对账，才可能判违约。
 
-纯函数在 `server/quota.go`：`computeStats` 把周期按天展开，所有数字都可随时重算。
+纯函数在 `server/internal/quota/quota.go`：`ComputeStats` 把周期按天展开，所有数字都可随时重算。
 
 ## 四、目标版本化
 
@@ -95,7 +95,7 @@
 - 进行中（含结束日当天）提交账单是预对账：返回 `provisional`，只统计到今天，不写 `settlements`、不改状态、不推送；结束日次日才是正式对账。
 - 已结算 / 已认输拒绝再次对账；已认输不再需要最终对账。
 - 和平退出的合约状态保持 `abandoned`；最终对账从退出次日开放，只统计起始日至退出日，结果写入 `settlements`，状态不会改成 `settled`。
-- 里程碑由 `startMilestoneLoop` 定时扫描（默认 5 分钟，启动先扫一次），按 `contract_events` 的 `dedupe_key` 去重。
+- 里程碑由 `contract.StartMilestoneLoop` 定时扫描（默认 5 分钟，启动先扫一次），按 `contract_events` 的 `dedupe_key` 去重。
 - `missing` 不等于违约；只有提交账单后才会产生超支 / 完成率判定。
 
 ## 六、金额约定
@@ -139,40 +139,52 @@
 - 关系表 `mutual_supervisions` 保存双方合约/用户、`status`（`pending/active/ended/declined/cancelled`）、`invited_by`、`effective_from`（接受次日）、`effective_to`（解除/结束当天）与结束信息；每合约同一时间最多一个 `pending/active` 关系，邀请/接受在事务内按「合约 → 好友关系 → 互监关系」顺序加锁并锁定重读校验。
 - 审批日期口径：打卡日 D 落在 `[effective_from, effective_to]` 内才需要审批；区间外自打卡直接 `approved`。解除当天仍覆盖，次日恢复自我报告；解除不会把 `rejected` 改为 `approved`。
 - 审批状态机：`approved / pending / rejected / expired`；D、D+1、D+2 可确认，D+3 零点未处理自动 `expired`；确认后追溯计入 D；被拒目标仅 D 当天可重交且不重置窗口；已确认（`approver_id` 非空）不可撤回；待确认当天本人可取消。
-- 额度统计：`loadCheckins` 只读取 `approved` 供 `computeStats` 使用；`pending` 在 `loadContractView` 中单独汇总（`todayPending`、`pendingCount`、日历 `pending`、目标 `todayStatus`）。D 过后未确认按未确认暂计损失，窗口内确认后追溯恢复。
-- 对账/认输：正式对账与认输不阻塞，按当前已确认计算；进入 `settled` / `failed` 或和平退出最终对账时，`expirePendingCheckinsForContract` 把剩余 `pending` 置为 `expired`。认输后本人打卡直接 `approved`。
+- 额度统计：`quota.LoadCheckins` 只读取 `approved` 供 `quota.ComputeStats` 使用；`pending` 在合约包的 `loadContractView` 中单独汇总（`todayPending`、`pendingCount`、日历 `pending`、目标 `todayStatus`）。D 过后未确认按未确认暂计损失，窗口内确认后追溯恢复。
+- 对账/认输：正式对账与认输不阻塞，按当前已确认计算；进入 `settled` / `failed` 或和平退出最终对账时，`mutual.ExpirePendingCheckinsForContract` 把剩余 `pending` 置为 `expired`。认输后本人打卡直接 `approved`。
 - 关系结束：单方解除次日生效；解除好友自动解除并通知；合约退出/认输/结算/到期由处理器与后台扫描结束关系；结束当天仍按审批口径，次日对方恢复自我报告。
 - 访问与通知：有效互监伙伴（`effective_from <= 今天`）拥有合约只读访问；严格模式监督通知收件人为 `contract_shares` 与有效互监伙伴的并集（去重）。承诺资料只在通知快照中展示。
-- 后台扫描 `startMutualLoop`（`MUTUAL_INTERVAL`，默认 5 分钟）：超时失效、D+2 提醒、关系与失效邀请自动结束；更新均带状态条件，只对实际变更发通知。
+- 后台扫描 `mutual.StartMutualLoop`（`MUTUAL_INTERVAL`，默认 5 分钟）：超时失效、D+2 提醒、关系与失效邀请自动结束；更新均带状态条件，只对实际变更发通知。
 
 ## 十、代码组织
 
+### 后端包结构
+
+后端为 Go 单模块 `checkin`，入口在 `server/cmd/server`，业务按领域拆在 `server/internal/`。依赖单向且无环：`platform` 不依赖任何业务包，`cmd/server` 只负责装配与路由。构建与运行见 [ops.md](ops.md)。
+
+| 包 | 依赖 | 职责与文件 |
+| --- | --- | --- |
+| `server/cmd/server` | 全部业务包 | `main.go`：初始化数据库、回填预算、启动后台扫描、监听端口；`routes.go`：路由注册表 |
+| `server/internal/platform` | 无业务依赖 | `db.go` / `schema.sql`：连接、建表、启动时迁移；`http.go`：`WriteJSON` / `WriteError` / `TodayDate` / `EnvOr`；`common.go`：`RowScanner` / `RowQuerier`、UTC 时间工具、`AttemptLimiter`、`NewUUID` |
+| `server/internal/auth` | platform | `auth.go`：账号、会话、游客身份、登录态中间件（`WithUser` / `RequireUser`） |
+| `server/internal/profile` | auth、platform | `profile.go`：全局昵称修改、昵称 / 备注校验、展示名 SQL 片段 |
+| `server/internal/notify` | auth、profile、platform | `notifications.go`：站内通知、规则变更文案、监督通知收件人 `ContractSupervisorRecipients` |
+| `server/internal/quota` | platform | `quota.go`：`GoalVersion`、`ComputeStats`、按天重建额度、月度占用、打卡审批状态常量 |
+| `server/internal/chat` | auth、profile、platform | `conversations.go`：私聊会话与消息 REST（列表 / 历史 / 发送 / 已读 / 撤回 / 幂等 / 限流）；`realtime.go`：SSE hub 与 `/api/events` |
+| `server/internal/social` | auth、mutual、notify、profile、platform | `friends.go`：好友申请与解除、`AreFriends`；`friend_invites.go`：邀请链接；`remarks.go`：好友备注设置 / 清除 |
+| `server/internal/mutual` | auth、notify、profile、quota、platform | `mutual.go`：关系表读写、邀请/接受/拒绝/取消/解除、日期窗口与状态纯函数；`approval.go`：审批判定、待审批列表、批量确认/拒绝、审批通知聚合；`mutual_scan.go`：超时失效、D+2 提醒、关系与失效邀请自动结束扫描 |
+| `server/internal/contract` | auth、mutual、notify、profile、quota、social、platform | 合约领域包，文件职责见下表 |
+
+`server/internal/contract/` 内文件：
+
+| 文件 | 职责 |
+| --- | --- |
+| `contract_view.go` | 合约视图组装（目标今天 / 明天状态、日历、额度汇总、手记合计、最终可解锁上限） |
+| `contracts.go` | 合约创建 / 列表 / 详情、目标输入校验、周期重叠校验 |
+| `checkins.go` | 逐目标打卡与撤销；互相监督期内进入待确认/被拒重交/取消限制；和平退出当天、已认输后继续打卡、认输提前退出次日起停止打卡 |
+| `ledger.go` | 手记读写与汇总 |
+| `settlement.go` | 合约级对账（预对账 / 正式对账）与最近结算读取（含和平退出的最终对账） |
+| `fail.go` | 主动认输、快照与通知 |
+| `contract_rules.go` | 改合约名、目标增删改、严格模式、和平退出、延期 |
+| `budget.go` | 月预算、自然月上限校验与启动回填（`BackfillBudgets`） |
+| `shares.go` | 监督链接、合约分享、我监督的与只读视图 |
+| `milestones.go` | 提交状态推导、里程碑扫描（`StartMilestoneLoop`） |
+| `pledges.go` | 承诺资料版本与图片存取 |
+| `*_test.go` | 测试与对应实现同包；`helpers_test.go` 提供测试用 `day` 日期工具 |
+
+### 前端文件
+
 | 路径 | 职责 |
 | --- | --- |
-| `server/main.go` | 入口、通用响应与时间工具 |
-| `server/routes.go` | 路由注册表 |
-| `server/db.go` / `schema.sql` | 连接、建表、启动时迁移 |
-| `server/quota.go` | 目标版本、按天重建额度、月度占用 |
-| `server/contract_view.go` | 合约视图组装（目标今天 / 明天状态、日历、额度汇总、手记合计、最终可解锁上限） |
-| `server/contracts.go` | 合约创建 / 列表 / 详情、目标输入校验、周期重叠校验 |
-| `server/checkins.go` | 逐目标打卡与撤销；互相监督期内进入待确认/被拒重交/取消限制；和平退出当天、已认输后继续打卡、认输提前退出次日起停止打卡 |
-| `server/mutual.go` | 互相监督关系邀请/接受/拒绝/取消/解除、日期窗口与状态纯函数、通知收件人与自动结束辅助 |
-| `server/approval.go` | 审批判定、待审批列表、批量确认/拒绝、审批通知聚合 |
-| `server/mutual_scan.go` | 超时失效、D+2 提醒、关系与失效邀请自动结束扫描 |
-| `server/ledger.go` | 手记读写与汇总 |
-| `server/settlement.go` | 合约级对账（预对账 / 正式对账）与最近结算读取（含和平退出的最终对账） |
-| `server/fail.go` | 主动认输、快照与通知 |
-| `server/contract_rules.go` | 改合约名、目标增删改、严格模式、和平退出、延期 |
-| `server/budget.go` | 月预算与自然月上限校验 |
-| `server/shares.go` | 监督链接、合约分享、我监督的与只读视图 |
-| `server/notifications.go` | 站内通知与规则变更文案 |
-| `server/milestones.go` | 提交状态推导、里程碑扫描 |
-| `server/auth.go` | 账号、会话、游客身份 |
-| `server/profile.go` | 全局昵称修改、昵称 / 备注校验、展示名 SQL 片段 |
-| `server/friends.go` / `friend_invites.go` | 好友、邀请与解除 |
-| `server/remarks.go` | 好友备注设置 / 清除 |
-| `server/conversations.go` | 私聊会话与消息 REST（列表 / 历史 / 发送 / 已读 / 撤回 / 幂等 / 限流）、UTC 时间工具 |
-| `server/realtime.go` | SSE hub、`/api/events`、消息与撤回事件发布 |
 | `web/src/App.vue` | 标签页与合约切换、会话 / 通知入口、SSE 连接与补拉 |
 | `web/src/api.ts` | 类型与请求封装 |
 | `web/src/lib/` | 账单解析、金额格式化、状态文案 |

@@ -1,7 +1,7 @@
 # 接口清单
 
 > 后端 Go 服务，统一 `/api` 前缀；本地开发时 Vite 把 `/api` 代理到 `8080`。
-> 认证用 session cookie：`withUser` 允许游客身份，`requireUser` 要求已登录。
+> 认证用 session cookie：`auth.WithUser` 允许游客身份，`auth.RequireUser` 要求已登录。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
