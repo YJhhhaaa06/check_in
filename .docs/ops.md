@@ -8,7 +8,8 @@
 # MySQL（复用已有容器，不要新建）
 docker start mysql8.4
 
-# 后端
+# 后端（首次运行：从模板生成本地配置并填写 MySQL 连接信息，.env 不入库）
+Copy-Item server/.env.example server/.env
 cd server
 go build -o bin/checkin-server.exe ./cmd/server
 .\bin\checkin-server.exe
@@ -31,19 +32,19 @@ npm run dev
 
 | 项 | 值 |
 | --- | --- |
-| MySQL 地址 | `127.0.0.1:3307`（**不是 3306**，3306 被 Windows 本地 MySQL 占用） |
-| MySQL 账号 | `root` / `ROOT123` |
+| MySQL 地址 | `server/.env` 的 `DB_ADDR`（本机容器端口是 3307，**不是 3306**，3306 被 Windows 本地 MySQL 占用） |
+| MySQL 账号 | `server/.env` 的 `DB_USER` / `DB_PASS`（模板见 `server/.env.example`） |
 | 容器名 | `mysql8.4` |
-| 库名 | `checkin`（自动创建） |
+| 库名 | `server/.env` 的 `DB_NAME`（不存在时自动创建） |
 | 后端端口 | `8080`（可用 `PORT` 环境变量覆盖） |
-| 前端端口 | `5173`，proxy `/api` → `8080` |
+| 前端端口 | `5173`（可用 `DEV_PORT` 覆盖），proxy `/api` → `API_PROXY_TARGET`（默认 `http://localhost:8080`） |
 | Go 模块名 | `checkin` |
 | Go 版本 | 1.27.3 |
 | 里程碑扫描 | `MILESTONE_INTERVAL`，默认 `5m`；启动时先扫一次，测试状态机时可用 `2s` |
 | 互相监督扫描 | `MUTUAL_INTERVAL`，默认 `5m`；启动时先扫一次，处理超时失效、D+2 提醒与关系自动结束 |
 | 承诺图片目录 | `UPLOAD_DIR`，默认 `data/uploads`（相对后端工作目录），已在 `.gitignore` 里 |
 
-后端连接参数均可用环境变量覆盖：`DB_USER` / `DB_PASS` / `DB_ADDR` / `DB_NAME` / `PORT`。
+后端启动时自动加载工作目录（`server/`）下的 `.env`，进程环境变量优先于 `.env`；`DB_USER` / `DB_PASS` / `DB_ADDR` / `DB_NAME` 必填，缺失时启动报错。全部可配置项见 `server/.env.example` 与 `web/.env.example`。
 
 ## 启动时迁移
 

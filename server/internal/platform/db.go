@@ -5,6 +5,8 @@ import (
 	_ "embed"
 	"fmt"
 	_ "github.com/go-sql-driver/mysql"
+	"os"
+	"strings"
 	"time"
 )
 
@@ -13,39 +15,65 @@ var schemaSQL string
 
 var DB *sql.DB
 
-// dsn 拼接 MySQL 连接串，参数全部可用环境变量覆盖。
-func dsn(withDB bool) string {
+// dbConfig 保存 MySQL 连接配置，全部来自环境变量（或 server/.env），不提供硬编码凭据。
+type dbConfig struct {
+	user string
+	pass string
+	addr string
+	name string
+}
+
+func loadDBConfig() (dbConfig, error) {
+	var cfg dbConfig
+	var missing []string
+	for _, item := range []struct {
+		key   string
+		value *string
+	}{
+		{"DB_USER", &cfg.user},
+		{"DB_PASS", &cfg.pass},
+		{"DB_ADDR", &cfg.addr},
+		{"DB_NAME", &cfg.name},
+	} {
+		v := os.Getenv(item.key)
+		if v == "" {
+			missing = append(missing, item.key)
+			continue
+		}
+		*item.value = v
+	}
+	if len(missing) > 0 {
+		return dbConfig{}, fmt.Errorf("缺少环境变量 %s，请参考 server/.env.example 配置 server/.env", strings.Join(missing, ", "))
+	}
+	return cfg, nil
+}
+
+// dsn 拼接 MySQL 连接串。
+func (c dbConfig) dsn(withDB bool) string {
 	params := "?parseTime=true&charset=utf8mb4&loc=Local&multiStatements=true"
 	if !withDB {
-		return fmt.Sprintf("%s:%s@tcp(%s)/%s",
-			EnvOr("DB_USER", "root"),
-			EnvOr("DB_PASS", "ROOT123"),
-			EnvOr("DB_ADDR", "127.0.0.1:3307"),
-			params,
-		)
+		return fmt.Sprintf("%s:%s@tcp(%s)/%s", c.user, c.pass, c.addr, params)
 	}
-	return fmt.Sprintf("%s:%s@tcp(%s)/%s%s",
-		EnvOr("DB_USER", "root"),
-		EnvOr("DB_PASS", "ROOT123"),
-		EnvOr("DB_ADDR", "127.0.0.1:3307"),
-		EnvOr("DB_NAME", "checkin"),
-		params,
-	)
+	return fmt.Sprintf("%s:%s@tcp(%s)/%s%s", c.user, c.pass, c.addr, c.name, params)
 }
 
 func InitDB() error {
-	boot, err := sql.Open("mysql", dsn(false))
+	cfg, err := loadDBConfig()
+	if err != nil {
+		return err
+	}
+	boot, err := sql.Open("mysql", cfg.dsn(false))
 	if err != nil {
 		return fmt.Errorf("打开连接: %w", err)
 	}
 	defer boot.Close()
 
-	name := EnvOr("DB_NAME", "checkin")
+	name := cfg.name
 	if _, err = boot.Exec("CREATE DATABASE IF NOT EXISTS `" + name + "` DEFAULT CHARACTER SET utf8mb4"); err != nil {
 		return fmt.Errorf("建库 %s: %w", name, err)
 	}
 
-	DB, err = sql.Open("mysql", dsn(true))
+	DB, err = sql.Open("mysql", cfg.dsn(true))
 	if err != nil {
 		return fmt.Errorf("连接 %s: %w", name, err)
 	}
